@@ -10,3 +10,12 @@ No contiene credenciales: cada usuario inicia sesión con su propio servidor.
 | `MagisTV-Alpha-compat-0.4-arm64.apk` | Compatible (VLC), 64 bits. Teléfonos Android modernos. |
 
 Los archivos con "0.2" en el nombre son la misma versión actual (se mantienen para que los códigos antiguos de Downloader sigan funcionando).
+
+## Titan TV 2.0 (Android / Fire TV)
+
+- `TitanTV-android-firetv.apk` → **siempre la última versión** (enlace fijo para Downloader):
+  `https://github.com/BlasterG10/Blaster-TV/raw/apk-builds/TitanTV-android-firetv.apk`
+- `TitanTV-2.0.0-android-firetv.apk` → copia de la versión 2.0.0.
+
+Novedades 2.0: arranque de canales más rápido (TS primero, HLS de respaldo, cambio a los 6 s y recuerda el formato que funcionó), anticongelamiento, APK optimizado de 14 MB, Inicio nuevo con más filas y navegación con el mando del Fire TV corregida.
+Si tenías la 1.0.0, desinstálala una vez antes de instalar la 2.0 (cambió la firma).
