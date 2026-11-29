@@ -15,7 +15,7 @@ Los archivos con "0.2" en el nombre son la misma versión actual (se mantienen p
 
 - `TitanTV-android-firetv.apk` → **siempre la última versión** (enlace fijo para Downloader):
   `https://github.com/BlasterG10/Blaster-TV/raw/apk-builds/TitanTV-android-firetv.apk`
-- `TitanTV-2.0.1-android-firetv.apk` → copia de la versión 2.0.1.
+- `TitanTV-2.0.1-android-firetv.apk` → copia de la versión 2.0.1 (universal: ARM 32/64 bits e Intel/AMD x86 32/64 bits).
 - `TitanTV-2.0.0-android-firetv.apk` → copia de la versión 2.0.0.
 
 Novedades 2.0: arranque de canales más rápido (TS primero, HLS de respaldo, cambio a los 6 s y recuerda el formato que funcionó), anticongelamiento, APK optimizado de 14 MB, Inicio nuevo con más filas y navegación con el mando del Fire TV corregida.
