@@ -11,14 +11,14 @@ No contiene credenciales: cada usuario inicia sesión con su propio servidor.
 
 Los archivos con "0.2" en el nombre son la misma versión actual (se mantienen para que los códigos antiguos de Downloader sigan funcionando).
 
-## Titan TV 2.0.1 (Android / Fire TV)
+## Titan TV 2.0.2 (Android / Fire TV)
 
 - `TitanTV-android-firetv.apk` → **siempre la última versión** (enlace fijo para Downloader):
   `https://github.com/BlasterG10/Blaster-TV/raw/apk-builds/TitanTV-android-firetv.apk`
-- `TitanTV-2.0.1-android-firetv.apk` → copia de la versión 2.0.1 (universal: ARM 32/64 bits e Intel/AMD x86 32/64 bits).
-- `TitanTV-2.0.0-android-firetv.apk` → copia de la versión 2.0.0.
+- `TitanTV-2.0.2-android-firetv.apk` → copia de la versión 2.0.2 (universal: ARM 32/64 bits e Intel/AMD x86 32/64 bits).
 
 Novedades 2.0: arranque de canales más rápido (TS primero, HLS de respaldo, cambio a los 6 s y recuerda el formato que funcionó), anticongelamiento, APK optimizado de 14 MB, Inicio nuevo con más filas y navegación con el mando del Fire TV corregida.
+Novedades 2.0.2: **el mando del Fire TV funciona** (el WebView recibe el foco de Android al abrir la app; probado en Fire TV Stick 4K Max).
 Novedades 2.0.1: **copia de seguridad cifrada de cuentas** (Ajustes → Cuentas y copia de seguridad), **recibir la cuenta desde el teléfono** sin usar el mando, aviso claro para canales H.265/HEVC y más seguridad.
 Si tenías la 1.0.0, desinstálala una vez antes de instalar la 2.x (cambió la firma). La 2.0.1 se instala encima de la 2.0.0 sin perder nada.
 
