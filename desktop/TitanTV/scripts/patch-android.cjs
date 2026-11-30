@@ -55,6 +55,12 @@ if (fs.existsSync(gradle)) {
             keyPassword = System.getenv("TITAN_ANDROID_KEY_PASSWORD") ?: "titan-tv-2026"
             enableV1Signing = true
             enableV2Signing = true
+            enableV3Signing = true
+        }
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
     buildTypes {`,
@@ -63,9 +69,22 @@ if (fs.existsSync(gradle)) {
       /getByName\("release"\)\s*\{/,
       'getByName("release") {\n            signingConfig = signingConfigs.getByName("titan")\n            manifestPlaceholders["usesCleartextTraffic"] = "true"',
     );
-    fs.writeFileSync(gradle, g);
-    console.log("build.gradle.kts: compilación release firmada con la clave estable de Titan TV y con HTTP permitido.");
   }
+  if (!/enableV3Signing\s*=\s*true/.test(g)) {
+    g = g.replace(/(enableV2Signing\s*=\s*true)/, "$1\n            enableV3Signing = true");
+  }
+  g = g.replace(/minSdk\s*=\s*\d+/, "minSdk = 21");
+  if (!g.includes("useLegacyPackaging")) {
+    g = g.replace(/(\n\s*buildTypes\s*\{)/, "\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n$1");
+  }
+  if (!g.includes('useVersion("2.8.7")')) {
+    g = g.replace(
+      /(\n\s*dependencies\s*\{)/,
+      '\nconfigurations.all {\n    resolutionStrategy.eachDependency {\n        if (requested.group == "androidx.lifecycle") {\n            useVersion("2.8.7")\n        }\n    }\n}\n$1',
+    );
+  }
+  fs.writeFileSync(gradle, g);
+  console.log("build.gradle.kts: firma estable v1+v2+v3, APK instalable desde Android 5.0 (minSdk 21) y librerías nativas compatibles.");
 }
 
 
