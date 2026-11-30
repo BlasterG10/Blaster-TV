@@ -100,7 +100,7 @@ export const PlayerGuide = forwardRef<HTMLInputElement, { current: MediaItem; qu
           {!shown.length && <p className="p-6 text-center text-sm text-white/50">Sin resultados</p>}
         </div>
         <p className="border-t border-white/10 px-4 py-2 text-center text-[11px] text-white/40">
-          {shown.length.toLocaleString()} elementos · ↑↓ navegar · Enter reproducir · Esc cerrar
+          ↑↓ navegar · OK seleccionar · Guide/Menú abrir · Atrás cerrar
         </p>
       </div>
     );

@@ -104,6 +104,9 @@ const HLS_CONFIG: Partial<Hls["config"]> = {
 export function Player() {
   const { item, queue } = useApp((s) => s.player);
   const open = !!item;
+  const [guideOpen, setGuideOpen] = useState(false);
+  const guideOpenRef = useRef(guideOpen);
+  guideOpenRef.current = guideOpen;
   // Al cerrar el reproductor el foco vuelve a la tarjeta/canal desde el que se abrió.
   const restoreFocus = useRef<(() => void) | null>(null);
   if (open && !restoreFocus.current) restoreFocus.current = captureFocus();
@@ -117,12 +120,16 @@ export function Player() {
   useEffect(() => {
     if (!open) return;
     history.pushState({ titanPlayer: true }, "");
-    const onPop = () => useApp.getState().closePlayer();
+    const onPop = () => {
+      if (guideOpenRef.current) {
+        setGuideOpen(false);
+        history.pushState({ titanPlayer: true }, "");
+      } else useApp.getState().closePlayer();
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, [open]);
   // La guía sigue abierta al cambiar de canal (como en Magis).
-  const [guideOpen, setGuideOpen] = useState(false);
   useEffect(() => {
     if (!open) setGuideOpen(false);
   }, [open]);
@@ -136,6 +143,7 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
   const hlsRef = useRef<Hls | null>(null);
   const tsRef = useRef<mpegts.Player | null>(null);
   const hideTimer = useRef<number>(0);
+  const guideIdleClose = useRef(false);
   const panelOpen = useRef(false);
   const lastSave = useRef(0);
 
@@ -457,6 +465,32 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
     if (!a || a === document.body || a === rootRef.current || !rootRef.current?.contains(a)) focusEl(playBtnRef.current);
   }, [controls, guideOpen, menu]);
 
+  useEffect(() => {
+    if (!guideOpen) return;
+    let timer = window.setTimeout(() => {
+      guideIdleClose.current = true;
+      setGuideOpen(false);
+      setControls(false);
+    }, 5000);
+    const reset = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        guideIdleClose.current = true;
+        setGuideOpen(false);
+        setControls(false);
+      }, 5000);
+    };
+    window.addEventListener("keydown", reset, true);
+    window.addEventListener("pointerdown", reset, { passive: true });
+    window.addEventListener("pointermove", reset, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("keydown", reset, true);
+      window.removeEventListener("pointerdown", reset);
+      window.removeEventListener("pointermove", reset);
+    };
+  }, [guideOpen, setGuideOpen]);
+
   const togglePlay = () => {
     const v = videoRef.current!;
     if (v.paused) v.play().catch(() => {});
@@ -505,7 +539,7 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
       const tgt = e.target as HTMLInputElement;
       const isRange = tgt?.tagName === "INPUT" && tgt.type === "range";
       const typing = tgt?.tagName === "INPUT" && !isRange;
-      const back = k === "Escape" || k === "GoBack" || k === "BrowserBack" || (k === "Backspace" && !typing);
+      const back = k === "Escape" || k === "GoBack" || k === "BrowserBack" || k === "Back" || (k === "Backspace" && !typing);
       const stop = () => {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -531,7 +565,7 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
       // Barra de progreso enfocada: ←/→ saltan 15 s (no 1 s como haría el control nativo).
       if (isRange && (k === "ArrowLeft" || k === "ArrowRight")) return stop(), seek(k === "ArrowLeft" ? -15 : 15), poke();
       if (k === "F11" || k === "f" || k === "F") return stop(), toggleFs();
-      if (k === "g" || k === "G" || k === "Menu" || k === "ContextMenu") return stop(), setGuideOpen(!guideOpen);
+      if (k === "g" || k === "G" || k === "Guide" || k === "Menu" || k === "ContextMenu") return stop(), setGuideOpen(!guideOpen);
       if (k === "a" || k === "A") return stop(), cycleFit(), poke();
 
       if (k === "Enter" || k === "Select" || k === "NumpadEnter" || k === "Center") {
@@ -567,7 +601,8 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
     if (guideOpen || menu) {
       setControls(true);
       window.clearTimeout(hideTimer.current);
-    } else poke();
+    } else if (guideIdleClose.current) guideIdleClose.current = false;
+    else poke();
   }, [guideOpen, menu, poke]);
 
   const progress = duration ? (time / duration) * 100 : 0;
@@ -769,7 +804,10 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
           ref={guideSearch}
           current={item}
           queue={queue.length ? queue : [item]}
-          onPick={(i, q) => (i.key === item.key ? setGuideOpen(false) : play(i, q))}
+          onPick={(i, q) => {
+            setGuideOpen(false);
+            if (i.key !== item.key) play(i, q);
+          }}
           onClose={() => setGuideOpen(false)}
         />
       )}

@@ -1,5 +1,6 @@
 import { getJson } from "./net";
 import { cleanMetaText, type Meta } from "./metadata";
+import { adultLast, classifyContent } from "./parental";
 import type { Catalog, Category, EpgProgram, MediaItem, XtreamSource } from "./types";
 import { resolveCountry, UNKNOWN_COUNTRY } from "./classify";
 
@@ -14,6 +15,9 @@ interface XLive {
   stream_icon?: string;
   epg_channel_id?: string;
   category_id?: string;
+  content_rating?: string;
+  mpaa?: string;
+  age?: string | number;
 }
 interface XVod {
   category_name?: string;
@@ -25,6 +29,9 @@ interface XVod {
   rating?: string | number;
   year?: string;
   plot?: string;
+  content_rating?: string;
+  mpaa?: string;
+  age?: string | number;
 }
 interface XSeries {
   category_name?: string;
@@ -37,6 +44,9 @@ interface XSeries {
   releaseDate?: string;
   year?: string;
   backdrop_path?: string[];
+  content_rating?: string;
+  mpaa?: string;
+  age?: string | number;
 }
 interface XEpisode {
   id: string;
@@ -109,53 +119,56 @@ export async function xtreamCatalog(s: XtreamSource): Promise<Catalog> {
     return id;
   };
   const countryFor = (group: string, name: string) => resolveCountry(catNames.get(group), name);
+  const sortAdultLast = (items: MediaItem[]) => adultLast(items, (item) => catNames.get(item.group ?? ""));
 
-  const live: MediaItem[] = arr<XLive>(ls).map((c) => ({
-    key: `${s.id}:live:${c.stream_id}`,
-    sourceId: s.id,
-    type: "live",
-    title: c.name,
-    poster: c.stream_icon || undefined,
-    group: groupFor("live", c, c.name),
-    epgId: c.epg_channel_id || undefined,
-    rawId: String(c.stream_id),
-    url: `${base}/live/${creds}/${c.stream_id}.${s.liveFormat === "ts" ? "ts" : "m3u8"}`,
-  }));
+  const live: MediaItem[] = arr<XLive>(ls).map((c) => {
+    const group = groupFor("live", c, c.name);
+    return {
+      key: `${s.id}:live:${c.stream_id}`, sourceId: s.id, type: "live", title: c.name,
+      poster: c.stream_icon || undefined, group, epgId: c.epg_channel_id || undefined,
+      contentRating: classifyContent(c.name, catNames.get(group), c.category_name, c.mpaa, typeof c.age === "number" ? `${c.age}+` : c.age, c.content_rating),
+      rawId: String(c.stream_id),
+      url: `${base}/live/${creds}/${c.stream_id}.${s.liveFormat === "ts" ? "ts" : "m3u8"}`,
+    };
+  });
 
-  const movies: MediaItem[] = arr<XVod>(vs).map((m) => ({
-    key: `${s.id}:movie:${m.stream_id}`,
-    sourceId: s.id,
-    type: "movie",
-    title: m.name,
-    poster: m.stream_icon || undefined,
-    group: groupFor("movie", m, m.name),
-    rating: m.rating ? String(m.rating) : undefined,
-    year: m.year,
-    plot: m.plot,
-    rawId: String(m.stream_id),
-    ext: m.container_extension || "mp4",
-    url: `${base}/movie/${creds}/${m.stream_id}.${m.container_extension || "mp4"}`,
-  }));
+  const movies: MediaItem[] = arr<XVod>(vs).map((m) => {
+    const group = groupFor("movie", m, m.name);
+    return {
+      key: `${s.id}:movie:${m.stream_id}`, sourceId: s.id, type: "movie", title: m.name,
+      poster: m.stream_icon || undefined, group,
+      rating: m.rating ? String(m.rating) : undefined, year: m.year, plot: m.plot,
+      contentRating: classifyContent(m.name, catNames.get(group), m.category_name, m.mpaa, typeof m.age === "number" ? `${m.age}+` : m.age, m.content_rating),
+      rawId: String(m.stream_id), ext: m.container_extension || "mp4",
+      url: `${base}/movie/${creds}/${m.stream_id}.${m.container_extension || "mp4"}`,
+    };
+  });
 
-  const series: MediaItem[] = arr<XSeries>(ss).map((x) => ({
-    key: `${s.id}:series:${x.series_id}`,
-    sourceId: s.id,
-    type: "series",
-    title: x.name,
-    poster: x.cover || undefined,
-    backdrop: x.backdrop_path?.[0],
-    group: groupFor("series", x, x.name),
-    plot: x.plot,
-    rating: x.rating ? String(x.rating) : undefined,
-    year: x.year || x.releaseDate?.slice(0, 4),
-    rawId: String(x.series_id),
-  }));
+  const series: MediaItem[] = arr<XSeries>(ss).map((x) => {
+    const group = groupFor("series", x, x.name);
+    return {
+      key: `${s.id}:series:${x.series_id}`, sourceId: s.id, type: "series", title: x.name,
+      poster: x.cover || undefined, backdrop: x.backdrop_path?.[0], group, plot: x.plot,
+      contentRating: classifyContent(x.name, catNames.get(group), x.category_name, x.mpaa, typeof x.age === "number" ? `${x.age}+` : x.age, x.content_rating),
+      rating: x.rating ? String(x.rating) : undefined, year: x.year || x.releaseDate?.slice(0, 4), rawId: String(x.series_id),
+    };
+  });
 
   for (const i of live) i.country = countryFor(i.group!, i.title);
   for (const i of movies) i.country = countryFor(i.group!, i.title);
   for (const i of series) i.country = countryFor(i.group!, i.title);
 
-  return { sourceId: s.id, loadedAt: Date.now(), categories, live, movies, series, epgUrl: `${base}/xmltv.php?username=${enc(s.username)}&password=${enc(s.password)}` };
+  return { sourceId: s.id, loadedAt: Date.now(), categories, live: sortAdultLast(live), movies: sortAdultLast(movies), series: sortAdultLast(series), epgUrl: `${base}/xmltv.php?username=${enc(s.username)}&password=${enc(s.password)}` };
+}
+
+/** Clasifica también las copias de catálogo de versiones anteriores y reordena adultos al final. */
+export function normalizeXtreamCatalog(catalog: Catalog): Catalog {
+  const names = new Map(catalog.categories.map((category) => [category.id, category.name]));
+  const normalize = (items: MediaItem[]) => {
+    for (const item of items) item.contentRating ??= classifyContent(item.title, names.get(item.group ?? ""));
+    return adultLast(items, (item) => names.get(item.group ?? ""));
+  };
+  return { ...catalog, live: normalize(catalog.live), movies: normalize(catalog.movies), series: normalize(catalog.series) };
 }
 
 export async function xtreamEpisodes(s: XtreamSource, series: MediaItem): Promise<MediaItem[]> {
@@ -177,6 +190,7 @@ export async function xtreamEpisodes(s: XtreamSource, series: MediaItem): Promis
         title: e.title || `Episodio ${e.episode_num}`,
         poster: e.info?.movie_image || series.poster,
         plot: e.info?.plot,
+        contentRating: series.contentRating,
         season,
         episode: Number(e.episode_num) || 0,
         seriesKey: series.key,
@@ -211,10 +225,13 @@ export async function xtreamVodInfo(s: XtreamSource, item: MediaItem): Promise<M
   const directRating = Number(info.rating);
   const rating = directRating > 0 ? directRating : Number(info.rating_5based) > 0 ? Number(info.rating_5based) * 2 : 0;
   const released = str(info.releasedate, info.releaseDate, movie.year);
+  const age = typeof info.age === "number" ? `${info.age}+` : str(info.age);
+  const parentalRating = classifyContent(item.title, str(info.mpaa, info.content_rating) ?? age, item.contentRating);
   return {
     title: str(movie.name, item.title),
     year: str(info.year, released?.slice(0, 4), movie.year),
     plot: str(info.plot, info.description, movie.plot),
+    contentRating: parentalRating === "Unrated" ? undefined : parentalRating,
     poster: str(info.movie_image, movie.stream_icon, item.poster),
     rating: rating != null && Number(rating) > 0 ? String(rating) : undefined,
     genre: str(info.genre),

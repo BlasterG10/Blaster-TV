@@ -42,7 +42,8 @@
 - Mantener siempre `com.titantv.app` y Zustand `titan-tv`, y proteger las credenciales en migraciones y actualizaciones.
 - Revisión de OpenCode completada en solo lectura. Se aplicó su observación de rechazar "N/A", limpiar sinopsis HTML y fijar límites de 7 s a OMDb/TVmaze/Xtream; también se revisaron observaciones de RAM y listeners sin modificar motores concurrentes ni aumentar búferes.
 - Claude CLI no está disponible en PATH en esta sesión; se revisó su historial de contribuciones previas al Blaster TV (optimización de carga, guías y catálogo), conservando esos cambios.
-- Pendiente: terminar y publicar instalador 2.0.4; validar APK en GitHub Actions. No afirmar rendimiento comparativo sin mediciones equivalentes en hardware y servidor real.
+- Publicación 2.0.4 completada: GitHub Actions generó con éxito el instalador Windows y la APK Android; GitHub Release `titan-tv-v2.0.4` fue creado. Instalador local en `desktop/TitanTV/releases/TitanTV-2.0.4-Windows-x64-setup.exe` y carpeta `outputs` de la sesión.
+- No afirmar rendimiento comparativo sin mediciones equivalentes en hardware y servidor real.
 
 ## 15. Titan TV 2.0.5 — 2026-11-29
 
@@ -50,4 +51,14 @@
 - Normalizar desde `scripts/patch-android.cjs` teclas multimedia, canal +/- y menú desde `MainActivity.dispatchKeyEvent` a `KeyboardEvent` para el reproductor; permitir repetición sólo en cambio de canal.
 - El reproductor mapea Select/Centro, play/pause, stop, rewind/fast-forward, canal +/- y mute; deja las teclas de volumen para el sistema operativo.
 - Quitar los números de las tarjetas de acceso de Inicio sin quitar las tarjetas, y borrar el subtotal del panel de fuente (componentes compartidos cubren Windows, móvil y TV).
-- Actualizar el artefacto con compilación Android y Windows; comprobar con mando físico si está disponible antes de declarar experiencia verificada.
+- Publicación 2.0.5 completada: GitHub Actions generó APK/Windows y la etiqueta `titan-tv-v2.0.5` creó el release. El control remoto se compiló en Android; aún requiere mando físico para validar cada modelo.
+
+## 16. Titan TV 2.0.6 — 2026-11-29
+
+- Guía en vivo: Guide/Menú abre; D-pad y OK seleccionan; Back/Escape cierra (incluido `popstate` Android); 5 s sin teclado/puntero cierran la guía y su barra; escoger canal cierra guía.
+- Xtream: clasificación con categoría, título, edad y MPAA; `normalizeXtreamCatalog` vuelve a clasificar copias IDB antiguas; colocar categorías/items adultos al final también en catálogos combinados.
+- Control parental: PIN 4–8 dígitos derivado con PBKDF2/SHA-256 y sal aleatoria en WebCrypto; controles con límite G→TV-MA, bloquear adultos y opción de bloquear sin clasificar; reproducción bloqueada solicita PIN una vez.
+- Fuente de clasificación: Xtream `mpaa`/`age`/`content_rating`, categorías/títulos; OMDb `Rated`; no confundir rating numérico IMDb/Xtream con una edad.
+- Actualizar versión de Zustand de 2 a 3 conservando settings/source IDs/contraseñas; `parentalPinHash` persiste localmente pero se excluye de la copia de seguridad.
+- Publicación APK: compilar en release (no `--debug`) con `scripts/patch-android.cjs`; el parche conserva firma debug existente y teclado físico.
+- Pendiente: finalizar instalador Windows y APK 2.0.6, publicar etiqueta y revisar acciones CI. No afirmar prueba física del mando sin Fire TV/Android TV conectado.

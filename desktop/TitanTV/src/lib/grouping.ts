@@ -1,6 +1,7 @@
 // Modos de agrupación de Magis (MainWindow.GetGroupSelector): País, Categoría, Servidor y Mis grupos.
 import type { Catalog, MediaItem, Source } from "./types";
 import { UNKNOWN_COUNTRY } from "./classify";
+import { isAdultLabel } from "./parental";
 
 export type GroupMode = "category" | "country" | "server" | "mine";
 
@@ -39,6 +40,6 @@ export function countGroups(items: MediaItem[], groupOf: (i: MediaItem) => strin
     counts.set(g, (counts.get(g) ?? 0) + 1);
   }
   const list = [...counts.entries()].map(([name, count]) => ({ id: name, name, count }));
-  if (alphabetical) list.sort((a, b) => a.name.localeCompare(b.name, "es"));
+  list.sort((a, b) => Number(isAdultLabel(a.name)) - Number(isAdultLabel(b.name)) || (alphabetical ? a.name.localeCompare(b.name, "es") : 0));
   return list;
 }

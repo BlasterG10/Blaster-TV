@@ -243,6 +243,8 @@ export function installSpatialNav(): () => void {
     if (!dir) return;
     usingKeys = true;
     if (active?.closest("[data-nav-ignore]")) return;
+    // Los controles select abren su selector nativo en Android TV; conservar sus flechas.
+    if (active?.tagName === "SELECT") return;
 
     // Campos de texto: ←/→ mueven el cursor; sólo salen del campo en los extremos.
     if (isTextField(active)) {

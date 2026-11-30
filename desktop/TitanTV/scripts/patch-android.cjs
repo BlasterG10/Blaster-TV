@@ -120,6 +120,7 @@ ${hook}
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "MediaPreviousTrack"
             KeyEvent.KEYCODE_CHANNEL_UP -> "ChannelUp"
             KeyEvent.KEYCODE_CHANNEL_DOWN -> "ChannelDown"
+            KeyEvent.KEYCODE_GUIDE -> "Guide"
             KeyEvent.KEYCODE_MENU -> "Menu"
             else -> null
         }

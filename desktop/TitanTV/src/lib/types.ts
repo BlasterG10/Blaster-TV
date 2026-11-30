@@ -35,6 +35,8 @@ export interface JellyfinSource extends SourceBase {
 
 export type Source = M3uSource | XtreamSource | JellyfinSource;
 
+import type { ContentRating } from "./parental";
+
 export type MediaType = "live" | "movie" | "series" | "episode";
 
 export interface MediaItem {
@@ -54,6 +56,7 @@ export interface MediaItem {
   epgId?: string;
   year?: string;
   rating?: string;
+  contentRating?: ContentRating;
   plot?: string;
   rawId?: string;
   ext?: string;

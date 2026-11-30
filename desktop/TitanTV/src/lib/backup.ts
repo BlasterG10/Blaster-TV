@@ -148,7 +148,7 @@ function sanitizeItem(x: unknown): MediaItem | null {
   const title = str(x.title, 512);
   if (!key || !sourceId || !title || !["live", "movie", "series", "episode"].includes(type as string)) return null;
   const it: MediaItem = { key, sourceId, type: type as MediaItem["type"], title };
-  const opt = ["group", "country", "epgId", "year", "rating", "rawId", "ext", "seriesKey", "seriesTitle", "ua", "referer"] as const;
+  const opt = ["group", "country", "epgId", "year", "rating", "contentRating", "rawId", "ext", "seriesKey", "seriesTitle", "ua", "referer"] as const;
   for (const k of opt) {
     const v = str(x[k], 512);
     if (v) (it as unknown as Record<string, unknown>)[k] = v;

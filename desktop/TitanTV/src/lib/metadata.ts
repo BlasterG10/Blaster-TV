@@ -1,6 +1,7 @@
 // Metadatos (idea heredada de MagisTV / IPTV-PELIS): OMDb para películas y
 // TVmaze para series. Sólo aportan fichas, nunca URLs de reproducción.
 import { getJson } from "./net";
+import { classifyContent, type ContentRating } from "./parental";
 
 export interface Meta {
   title?: string;
@@ -12,6 +13,7 @@ export interface Meta {
   runtime?: string;
   cast?: string;
   source: "OMDb" | "TVmaze" | "Xtream";
+  contentRating?: ContentRating;
 }
 
 export function cleanMetaText(value?: string): string | undefined {
@@ -57,6 +59,7 @@ export async function omdbMovie(rawTitle: string, apiKey?: string): Promise<Meta
             plot: cleanMetaText(r.Plot),
             poster: cleanMetaText(r.Poster),
             rating: cleanMetaText(r.imdbRating),
+            contentRating: classifyContent(r.Rated) === "Unrated" ? undefined : classifyContent(r.Rated),
             genre: cleanMetaText(r.Genre),
             runtime: cleanMetaText(r.Runtime),
             cast: cleanMetaText(r.Actors),

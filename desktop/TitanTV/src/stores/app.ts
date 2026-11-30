@@ -3,12 +3,13 @@ import { persist } from "zustand/middleware";
 import { idbDel, idbGet, idbSet } from "@/lib/idb";
 import { m3uToCatalog } from "@/lib/m3u";
 import { getText } from "@/lib/net";
-import { xtreamCatalog } from "@/lib/xtream";
+import { normalizeXtreamCatalog, xtreamCatalog } from "@/lib/xtream";
 import { jellyfinCatalog, jfSession } from "@/lib/jellyfin";
 import type { Catalog, Category, HistoryEntry, MediaItem, Source } from "@/lib/types";
 import { errMsg } from "@/lib/utils";
 import type { FitMode } from "@/lib/screenFit";
 import { sourceIdentity, type BackupData } from "@/lib/backup";
+import { adultLast, classifyContent, isParentalBlock, verifyParentalPin, type ParentalLimit } from "@/lib/parental";
 
 interface Settings {
   omdbKey: string;
@@ -16,11 +17,21 @@ interface Settings {
   autoplayNext: boolean;
   /** Ajuste de pantalla del reproductor (se recuerda en cada equipo) */
   videoFit: FitMode;
+  parentalEnabled: boolean;
+  parentalPinHash: string;
+  parentalMaxRating: ParentalLimit;
+  blockAdultContent: boolean;
+  blockUnratedContent: boolean;
 }
 
 interface PlayerState {
   item: MediaItem | null;
   /** Lista para zapping (canal anterior/siguiente) o episodios siguientes */
+  queue: MediaItem[];
+}
+
+interface PendingPlay {
+  item: MediaItem;
   queue: MediaItem[];
 }
 
@@ -36,6 +47,7 @@ interface AppState {
   catalogStatus: "idle" | "loading" | "ready" | "error" | "auth";
   catalogError?: string;
   player: PlayerState;
+  pendingPlay: PendingPlay | null;
   /** "Mis grupos" de Magis: grupos propios y a qué grupo va cada canal. */
   customGroups: { names: string[]; assign: Record<string, string> };
 
@@ -61,6 +73,8 @@ interface AppState {
   importBackup: (data: BackupData) => Promise<{ added: number; existing: number; favorites: number }>;
 
   play: (item: MediaItem, queue?: MediaItem[]) => void;
+  confirmParentalPlay: (pin: string) => Promise<boolean>;
+  cancelParentalPlay: () => void;
   closePlayer: () => void;
 }
 
@@ -80,7 +94,11 @@ async function loadOne(src: Source, force: boolean): Promise<LoadResult> {
     if (src.kind === "jellyfin" && !jfSession(src)) return { status: "auth" };
     if (!force) {
       const cached = await idbGet<Catalog>(`catalog:${src.id}`).catch(() => undefined);
-      if (cached && Date.now() - cached.loadedAt < CATALOG_TTL) return { catalog: cached, status: "ok" };
+      if (cached && Date.now() - cached.loadedAt < CATALOG_TTL) {
+        const catalog = src.kind === "xtream" ? normalizeXtreamCatalog(cached) : cached;
+        if (catalog !== cached) idbSet(`catalog:${src.id}`, catalog).catch(() => {});
+        return { catalog, status: "ok" };
+      }
     }
     let cat: Catalog;
     if (src.kind === "m3u") {
@@ -98,7 +116,11 @@ async function loadOne(src: Source, force: boolean): Promise<LoadResult> {
   } catch (e) {
     if (errMsg(e) === "JF_AUTH") return { status: "auth" };
     const stale = await idbGet<Catalog>(`catalog:${src.id}`).catch(() => undefined);
-    if (stale) return { catalog: stale, status: "ok", warning: `Sin conexión con ${src.name}: mostrando la copia del ${new Date(stale.loadedAt).toLocaleString()}` };
+    if (stale) {
+      const catalog = src.kind === "xtream" ? normalizeXtreamCatalog(stale) : stale;
+      if (catalog !== stale) idbSet(`catalog:${src.id}`, catalog).catch(() => {});
+      return { catalog, status: "ok", warning: `Sin conexión con ${src.name}: mostrando la copia del ${new Date(stale.loadedAt).toLocaleString()}` };
+    }
     return { status: "error", error: errMsg(e) };
   }
 }
@@ -123,6 +145,10 @@ function mergeCatalogs(cats: Catalog[]): Catalog {
     for (const u of [c.epgUrl, ...(c.epgUrls ?? [])]) if (u && !out.epgUrls!.includes(u)) out.epgUrls!.push(u);
   }
   out.categories = [...categories.values()];
+  const categoryName = new Map(out.categories.map((category) => [category.id, category.name]));
+  out.live = adultLast(out.live, (item) => categoryName.get(item.group ?? ""));
+  out.movies = adultLast(out.movies, (item) => categoryName.get(item.group ?? ""));
+  out.series = adultLast(out.series, (item) => categoryName.get(item.group ?? ""));
   return out;
 }
 
@@ -136,10 +162,14 @@ export const useApp = create<AppState>()(
       activeSourceId: null,
       favorites: [],
       history: [],
-      settings: { omdbKey: "", theme: "dark", autoplayNext: true, videoFit: "auto" },
+      settings: {
+        omdbKey: "", theme: "dark", autoplayNext: true, videoFit: "auto",
+        parentalEnabled: false, parentalPinHash: "", parentalMaxRating: "PG-13", blockAdultContent: true, blockUnratedContent: false,
+      },
       catalog: null,
       catalogStatus: "idle",
       player: { item: null, queue: [] },
+      pendingPlay: null,
       customGroups: { names: [], assign: {} },
 
       addSource: async (s, m3uText) => {
@@ -305,16 +335,39 @@ export const useApp = create<AppState>()(
       },
 
       play: (item, queue = []) => {
+        const settings = get().settings;
+        const group = get().catalog?.categories.find((category) => category.id === item.group)?.name;
+        const ratedItem = item.contentRating ? item : { ...item, contentRating: classifyContent(item.title, group, item.group) };
+        if (settings.parentalPinHash && isParentalBlock(ratedItem, settings)) {
+          set({ pendingPlay: { item: ratedItem, queue } });
+          return;
+        }
         set({ player: { item, queue } });
         get().recordHistory(item);
       },
+      confirmParentalPlay: async (pin) => {
+        const pending = get().pendingPlay;
+        const hash = get().settings.parentalPinHash;
+        if (!pending || !hash) return false;
+        let valid = false;
+        try {
+          valid = await verifyParentalPin(pin, hash);
+        } catch {
+          return false;
+        }
+        if (!valid || get().pendingPlay?.item.key !== pending.item.key) return false;
+        set({ pendingPlay: null, player: { item: pending.item, queue: pending.queue } });
+        get().recordHistory(pending.item);
+        return true;
+      },
+      cancelParentalPlay: () => set({ pendingPlay: null }),
       closePlayer: () => set({ player: { item: null, queue: [] } }),
     }),
     {
       name: "titan-tv",
       // Keep the storage key "titan-tv" stable across upgrades. This migration keeps
       // source objects intact, including Xtream usernames/passwords and source IDs.
-      version: 2,
+      version: 3,
       migrate: (persisted) => {
         const old = (persisted ?? {}) as Partial<AppState>;
         return {
@@ -328,6 +381,11 @@ export const useApp = create<AppState>()(
             theme: old.settings?.theme ?? "dark",
             autoplayNext: old.settings?.autoplayNext ?? true,
             videoFit: old.settings?.videoFit ?? "auto",
+            parentalEnabled: old.settings?.parentalEnabled ?? false,
+            parentalPinHash: old.settings?.parentalPinHash ?? "",
+            parentalMaxRating: old.settings?.parentalMaxRating ?? "PG-13",
+            blockAdultContent: old.settings?.blockAdultContent ?? true,
+            blockUnratedContent: old.settings?.blockUnratedContent ?? false,
           },
           customGroups: {
             names: old.customGroups?.names ?? [],

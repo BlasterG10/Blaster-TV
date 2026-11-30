@@ -5,6 +5,7 @@ import { useApp } from "@/stores/app";
 import { cleanMetaText, omdbMovie, tvmazeShow, type Meta } from "@/lib/metadata";
 import { xtreamEpisodes, xtreamVodInfo } from "@/lib/xtream";
 import { jellyfinEpisodes } from "@/lib/jellyfin";
+import { classifyContent } from "@/lib/parental";
 import type { JellyfinSource, MediaItem, XtreamSource } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Poster } from "./Cards";
@@ -39,7 +40,12 @@ export function DetailSheet({ item, onClose }: { item: MediaItem; onClose: () =>
         setMeta((current) => {
           const preferred = providerFirst ? result : current ?? result;
           const fallback = preferred === result ? current : result;
-          return { ...fallback, ...preferred, plot: preferred.plot || fallback?.plot };
+          return {
+            ...fallback,
+            ...preferred,
+            plot: preferred.plot || fallback?.plot,
+            contentRating: preferred.contentRating && preferred.contentRating !== "Unrated" ? preferred.contentRating : fallback?.contentRating,
+          };
         });
       }).finally(() => {
         if (alive && --pending === 0) setMetaLoading(false);
@@ -111,6 +117,8 @@ export function DetailSheet({ item, onClose }: { item: MediaItem; onClose: () =>
   const plot = cleanMetaText(meta?.plot || item.plot);
   const year = item.year || meta?.year;
   const rating = item.rating && Number(item.rating) > 0 ? item.rating : meta?.rating;
+  const contentRating = meta?.contentRating && meta.contentRating !== "Unrated" ? meta.contentRating : item.contentRating ?? classifyContent(item.title, item.group);
+  const playableItem = meta?.contentRating && meta.contentRating !== "Unrated" ? { ...item, contentRating: meta.contentRating } : item;
 
   return (
     <div data-nav-layer className="fixed inset-0 z-40 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-6" onClick={() => window.history.back()}>
@@ -139,6 +147,7 @@ export function DetailSheet({ item, onClose }: { item: MediaItem; onClose: () =>
                 <h2 className="text-2xl font-bold leading-tight sm:text-3xl">{item.title}</h2>
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                   {year && <span>{year}</span>}
+                  <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-semibold">{contentRating === "Unrated" ? "Sin clasificar" : contentRating}</span>
                   {rating && <span className="rounded-full bg-[#fdd663]/15 px-2 py-0.5 font-semibold text-[#f9ab00] dark:text-[#fdd663]">★ {rating}</span>}
                   {meta?.runtime && meta.runtime !== "N/A" && <span>{meta.runtime}</span>}
                   {meta?.genre && <span className="truncate">{meta.genre}</span>}
@@ -150,7 +159,7 @@ export function DetailSheet({ item, onClose }: { item: MediaItem; onClose: () =>
 
               <div className="flex flex-wrap gap-2">
                 {!isSeries && (
-                  <Button size="lg" autoFocus onClick={() => play(item)}>
+                  <Button size="lg" autoFocus onClick={() => play(playableItem)}>
                     <Play className="fill-current" />
                     {resume?.position && resume.position > 30 ? "Continuar" : "Reproducir"}
                   </Button>
