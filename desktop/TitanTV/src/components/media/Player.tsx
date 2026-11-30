@@ -149,7 +149,65 @@ export function Player() {
     if (!open) setGuideOpen(false);
   }, [open]);
   if (!item) return null;
+  if (nativePlayer() && item.url) return <NativePlayer key={item.key} item={item} queue={queue} />;
   return <PlayerInner key={item.key} item={item} queue={queue} guideOpen={guideOpen} setGuideOpen={setGuideOpen} />;
+}
+
+// ---------------------------------------------------------------------------
+// Android / Fire TV: reproductor nativo Media3 (ExoPlayer), el mismo motor que Magis TV.
+// Arranca mucho más rápido que reproducir dentro del WebView. La app web le pasa la lista
+// del grupo para cambiar de canal con ↑/↓ y, al volver, guarda el historial.
+interface TitanNativeApi {
+  play(json: string): boolean;
+}
+function nativePlayer(): TitanNativeApi | null {
+  const n = (window as unknown as { TitanNative?: TitanNativeApi }).TitanNative;
+  return n && typeof n.play === "function" ? n : null;
+}
+
+function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) {
+  useEffect(() => {
+    const native = nativePlayer();
+    const full = (queue.length ? queue : [item]).filter((q) => !!q.url);
+    let idx = full.findIndex((q) => q.key === item.key);
+    let list = full;
+    if (idx < 0) {
+      list = [item];
+      idx = 0;
+    } else if (full.length > 1500) {
+      const from = Math.max(0, idx - 750);
+      list = full.slice(from, from + 1500);
+      idx -= from;
+    }
+    const resume = useApp.getState().history.find((h) => h.item.key === item.key)?.position ?? 0;
+    const payload = {
+      index: idx,
+      start: item.type === "live" ? 0 : Math.round(resume * 1000),
+      items: list.map((q) => ({ t: q.title, u: q.url, ua: q.ua ?? "", ref: q.referer ?? "", live: q.type === "live", g: q.group ?? "" })),
+    };
+    const w = window as unknown as { __titanNativeClosed?: (i: number, pos: number, dur: number) => void };
+    w.__titanNativeClosed = (i, pos, dur) => {
+      w.__titanNativeClosed = undefined;
+      const st = useApp.getState();
+      const last = list[i] ?? item;
+      if (last.type === "live") st.recordHistory(last);
+      else if (pos > 5000) st.recordHistory(last, pos / 1000, dur > 0 ? dur / 1000 : undefined);
+      if ((history.state as { titanPlayer?: boolean } | null)?.titanPlayer) history.back();
+      else st.closePlayer();
+    };
+    let ok = false;
+    try {
+      ok = !!native?.play(JSON.stringify(payload));
+    } catch (e) {
+      console.error("[Titan] reproductor nativo", e);
+    }
+    if (!ok) {
+      w.__titanNativeClosed = undefined;
+      toast.error("No se pudo abrir el reproductor");
+      useApp.getState().closePlayer();
+    }
+  }, [item, queue]);
+  return <div className="fixed inset-0 z-50 bg-black" />;
 }
 
 function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem; queue: MediaItem[]; guideOpen: boolean; setGuideOpen: (v: boolean) => void }) {

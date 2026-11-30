@@ -1,0 +1,33 @@
+package __PKG__
+
+import android.app.Activity
+import android.content.Intent
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.annotation.Keep
+import java.lang.ref.WeakReference
+
+// Puente JS → Android: window.TitanNative.play(json) abre el reproductor nativo (Media3/ExoPlayer),
+// el mismo tipo de motor que usa Magis TV Alpha, mucho más rápido que reproducir dentro del WebView.
+@Keep
+class TitanNativeBridge(activity: Activity, webView: WebView) {
+    private val act = WeakReference(activity)
+    private val web = WeakReference(webView)
+
+    @Keep
+    @JavascriptInterface
+    fun version(): Int = 1
+
+    @Keep
+    @JavascriptInterface
+    fun play(json: String): Boolean {
+        val a = act.get() ?: return false
+        TitanPlayerActivity.pending = json
+        TitanPlayerActivity.web = web
+        a.runOnUiThread {
+            a.startActivity(Intent(a, TitanPlayerActivity::class.java))
+            a.overridePendingTransition(0, 0)
+        }
+        return true
+    }
+}

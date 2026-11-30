@@ -1,6 +1,6 @@
-# Titan TV 2.0.11
+# Titan TV 2.0.12
 
-- **Corregido "app no instalada" en Fire TV.** El APK vuelve a la configuración de la 2.0.2, la última que se instaló en el Fire TV: firma solo v2 (sin v1/v3), minSdk 24 (requisito de Tauri) y librerías nativas sin comprimir.
-- Se mantiene la clave estable `android/titan-release.jks`, así que las próximas versiones se instalan encima sin desinstalar.
-- APK universal: arm64-v8a, armeabi-v7a, x86 y x86_64.
+- **Arreglado el control remoto del Fire TV.** En las versiones compiladas en GitHub el WebView nunca recibía el foco, así que las flechas no llegaban a la app. Ahora el foco se da siempre al arrancar y al volver a la app, y el botón OK pulsa directamente botones y tarjetas.
+- **Reproductor nativo en Android / Fire TV (Media3 ExoPlayer), el mismo motor que Magis TV Alpha.** Los canales en directo Xtream se piden como flujo .ts continuo y con búfer inicial corto, para que arranquen tan rápido como en Magis.
+- En el reproductor: ↑/↓ (o CH+/CH−) cambia de canal, OK muestra el nombre, Atrás vuelve. En películas y series: ←/→ adelanta o atrasa 10 s, OK pausa.
 - URL estable para Downloader: https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk

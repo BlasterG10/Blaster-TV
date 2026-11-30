@@ -101,3 +101,9 @@
 - 2.0.10 era un APK estructuralmente válido (v1/v2/v3 verificadas, alineación correcta), pero cambiaba varias cosas respecto a 2.0.2, la última que sí instaló en ese Fire TV: firma v1+v2+v3, minSdk 21 y librerías comprimidas (useLegacyPackaging).
 - Cambio: se vuelve a la configuración de 2.0.2 (solo firma v2, minSdk 24, librerías sin comprimir) manteniendo la clave estable titan-release.jks. Release 2.0.10 eliminada.
 - Si aún falla, obtener el error exacto con `adb install` (FIRETV-PRUEBA.bat) para ver el código INSTALL_FAILED_*.
+
+## 21. Titan TV 2.0.12 – mando del Fire TV y reproductor nativo – 2026-11-30
+- Causa real de "app no instalada": el Fire TV del usuario tenía Titan 2.0.2 (clave debug local) instalada en otro perfil (user 10). Se arregló con `ARREGLAR-TITAN-FIRETV.bat` (desinstala de todos los perfiles e instala 2.0.11).
+- Mando: patch-android.cjs sólo añadía `onWebViewCreate` si encontraba WryActivity.kt, que Tauri genera durante la compilación; en CI no existe, así que el WebView nunca recibía foco. Además OK (DPAD_CENTER) se convertía en "Select" que no pulsaba botones. Ahora MainActivity se copia de `android/kotlin/` con override fijo de `onWebViewCreate`, búsqueda de respaldo del WebView y OK sin interceptar.
+- Velocidad: Magis Alpha usa Compose + Media3 ExoPlayer nativo. Titan Android abre ahora `TitanPlayerActivity` (Media3 1.5.1) vía `window.TitanNative.play(json)`; directo Xtream como .ts con fallback a .m3u8, búfer inicial 0,8 s.
+- Workflow: push a `codex/titan-tv-v2.0.3` compila sin publicar; las etiquetas publican.

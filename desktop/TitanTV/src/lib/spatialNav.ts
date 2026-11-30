@@ -235,7 +235,13 @@ export function installSpatialNav(): () => void {
     const active = document.activeElement as HTMLElement | null;
 
     // OK / centro del mando sobre elementos que no son botones nativos
-    if ((e.key === "Enter" || e.key === "Select") && active?.matches("[data-focusable]:not(button):not(a):not(input):not(select)")) {
+    // "Select" (OK del mando enviado por Android) también pulsa botones y enlaces normales.
+    if (e.key === "Select" && active && active !== document.body && active.matches("button, a, [role='button'], [data-focusable]") && !active.matches("input, select, textarea")) {
+      e.preventDefault();
+      active.click();
+      return;
+    }
+    if (e.key === "Enter" && active?.matches("[data-focusable]:not(button):not(a):not(input):not(select)")) {
       e.preventDefault();
       active.click();
       return;

@@ -79,10 +79,31 @@ if (fs.existsSync(gradle)) {
 }
 
 
-// MainActivity: el mando del Fire TV / Android TV.
-// Al crearse el WebView se le da el foco de Android (si no, las flechas del mando no llegan a la
-// página), se quita el recuadro blanco de foco de Android y se registran las teclas en logcat
-// (etiqueta TitanKeys) para poder diagnosticar con FIRETV-PRUEBA.bat.
+// Reproductor nativo Media3 (ExoPlayer), el mismo motor que usa Magis TV Alpha.
+if (fs.existsSync(gradle)) {
+  let g = fs.readFileSync(gradle, "utf8");
+  if (!g.includes("androidx.media3:media3-exoplayer")) {
+    g = g.replace(
+      /\ndependencies\s*\{/,
+      `\ndependencies {
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")`,
+    );
+    fs.writeFileSync(gradle, g);
+    console.log("build.gradle.kts: reproductor nativo Media3 añadido.");
+  }
+}
+const proguard = path.join(__dirname, "..", "src-tauri", "gen", "android", "app", "proguard-rules.pro");
+{
+  const rule = "\n# titan-native\n-keep class **.TitanNativeBridge { *; }\n-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }\n";
+  const cur = fs.existsSync(proguard) ? fs.readFileSync(proguard, "utf8") : "";
+  if (!cur.includes("titan-native")) fs.writeFileSync(proguard, cur + rule);
+}
+
+// MainActivity (foco del WebView para el mando + puente del reproductor) y el reproductor nativo.
+// Se copian desde android/kotlin: no dependen de que WryActivity.kt exista todavía, porque
+// Tauri lo genera durante la compilación (en CI no existe al ejecutar este script).
 function findFiles(dir, re, out = []) {
   if (!fs.existsSync(dir)) return out;
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -93,83 +114,24 @@ function findFiles(dir, re, out = []) {
   return out;
 }
 const javaRoot = path.join(__dirname, "..", "src-tauri", "gen", "android", "app", "src", "main", "java");
-const ktFiles = findFiles(javaRoot, /\.kt$/);
-const mainKt = ktFiles.find((f) => /MainActivity\.kt$/.test(f));
-const wryKt = ktFiles.find((f) => fs.readFileSync(f, "utf8").includes("class WryActivity"));
-if (mainKt) {
-  const pkg = (fs.readFileSync(mainKt, "utf8").match(/^package\s+([\w.]+)/m) || [])[1] || "com.titantv.app";
-  let hook = "";
-  const m = wryKt && fs.readFileSync(wryKt, "utf8").match(/open\s+fun\s+onWebViewCreate\s*\(\s*(\w+)\s*:\s*([\w.]+)\s*\)/);
-  if (m) {
-    const [, name, type] = m;
-    hook = `
-    override fun onWebViewCreate(${name}: ${type}) {
-        ${name}.isFocusable = true
-        ${name}.isFocusableInTouchMode = true
-        if (Build.VERSION.SDK_INT >= 26) ${name}.defaultFocusHighlightEnabled = false
-        ${name}.requestFocus()
-        web = ${name}
-    }
-`;
-  } else console.warn("Aviso: no se encontró onWebViewCreate en WryActivity; se omite el foco del WebView.");
-  const kt = `package ${pkg}
-
-// titan-main-activity (generado por scripts/patch-android.cjs)
-import android.os.Build
-import android.os.Bundle
-import android.util.Log
-import android.view.KeyEvent
-import android.webkit.WebView
-import androidx.activity.enableEdgeToEdge
-
-class MainActivity : TauriActivity() {
-    private var web: WebView? = null
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
-    }
-${hook}
-    override fun onResume() {
-        super.onResume()
-        web?.requestFocus()
-    }
-
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // Normalizar teclas multimedia del mando antes de que el WebView/Android las consuma.
-        val remoteKey = when (event.keyCode) {
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BUTTON_A -> "Select"
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "MediaPlayPause"
-            KeyEvent.KEYCODE_MEDIA_PLAY -> "MediaPlay"
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> "MediaPause"
-            KeyEvent.KEYCODE_MEDIA_REWIND -> "MediaRewind"
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "MediaFastForward"
-            KeyEvent.KEYCODE_MEDIA_STOP -> "MediaStop"
-            KeyEvent.KEYCODE_MEDIA_NEXT -> "MediaNextTrack"
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "MediaPreviousTrack"
-            KeyEvent.KEYCODE_CHANNEL_UP -> "ChannelUp"
-            KeyEvent.KEYCODE_CHANNEL_DOWN -> "ChannelDown"
-            KeyEvent.KEYCODE_GUIDE -> "Guide"
-            KeyEvent.KEYCODE_MENU -> "Menu"
-            else -> null
-        }
-        if (remoteKey != null) {
-            if (event.action == KeyEvent.ACTION_DOWN && (event.repeatCount == 0 || remoteKey == "ChannelUp" || remoteKey == "ChannelDown")) {
-                web?.evaluateJavascript("window.dispatchEvent(new KeyboardEvent('keydown', {key: '$remoteKey', bubbles: true, cancelable: true}))", null)
-            }
-            return true
-        }
-        // Si el foco se fue a otra vista, devolverlo al WebView antes de entregar la tecla.
-        val w = web
-        if (w != null && event.action == KeyEvent.ACTION_DOWN && !w.hasFocus()) w.requestFocus()
-        val handled = super.dispatchKeyEvent(event)
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            Log.i("TitanKeys", "tecla=" + event.keyCode + " manejada=" + handled + " foco=" + (currentFocus?.javaClass?.simpleName ?: "ninguno") + " webviewFoco=" + (w?.hasFocus() ?: false))
-        }
-        return handled
-    }
+const mainKt = findFiles(javaRoot, /^MainActivity\.kt$/)[0];
+if (!mainKt) {
+  console.error("No se encontró MainActivity.kt en " + javaRoot);
+  process.exit(1);
 }
-`;
-  fs.writeFileSync(mainKt, kt);
-  console.log("MainActivity.kt: foco del WebView para el mando" + (m ? "" : " (sin onWebViewCreate)") + ".");
+const pkg = (fs.readFileSync(mainKt, "utf8").match(/^package\s+([\w.]+)/m) || [])[1] || "com.titantv.app";
+const tplDir = path.join(__dirname, "..", "android", "kotlin");
+for (const f of ["MainActivity.kt", "TitanNativeBridge.kt", "TitanPlayerActivity.kt"]) {
+  const src = fs.readFileSync(path.join(tplDir, f), "utf8").replace(/__PKG__/g, pkg);
+  fs.writeFileSync(path.join(path.dirname(mainKt), f), src);
 }
+x = fs.readFileSync(manifest, "utf8");
+if (!x.includes("TitanPlayerActivity")) {
+  x = x.replace(
+    "</application>",
+    `    <activity android:name="${pkg}.TitanPlayerActivity" android:exported="false" android:launchMode="singleTop" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode" />
+    </application>`,
+  );
+  fs.writeFileSync(manifest, x);
+}
+console.log("MainActivity.kt + reproductor nativo (" + pkg + ") listos para el mando del Fire TV.");
