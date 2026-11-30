@@ -1,0 +1,779 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Hls from "hls.js";
+import mpegts from "mpegts.js";
+import {
+  ArrowLeft,
+  ListVideo,
+  Proportions,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Loader2,
+  Maximize,
+  Minimize,
+  Pause,
+  Play,
+  RotateCcw,
+  RotateCw,
+  SkipForward,
+  Star,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import { toast } from "sonner";
+import { useApp } from "@/stores/app";
+import { useEpg } from "@/stores/epg";
+import { isAndroid, isTauri, proxify } from "@/lib/net";
+import { fmtTime, nowNext } from "@/lib/epg";
+import { xtreamShortEpg } from "@/lib/xtream";
+import type { EpgProgram, MediaItem, XtreamSource } from "@/lib/types";
+import { cn, errMsg, fmtDuration } from "@/lib/utils";
+import { PlayerGuide } from "./PlayerPanels";
+import { fitLabel, nextFit, videoStyle } from "@/lib/screenFit";
+import { captureFocus, focusEl } from "@/lib/spatialNav";
+
+// "ts-alt": canal Xtream pedido en .m3u8 pero reproducido como flujo .ts continuo con
+// mpegts.js. Arranca mucho antes (no espera la lista ni un segmento entero de 6–10 s),
+// igual que hacen los reproductores nativos tipo Magis.
+type Engine = "hls" | "mpegts" | "ts-alt" | "native" | "native-proxy";
+
+const VOD_EXT = /\.(mp4|mkv|avi|mov|webm|m4v|wmv|flv)$/i;
+
+const XTREAM_LIVE_M3U8 = /\/live\/[^/]+\/[^/]+\/\d+\.m3u8$/i;
+const tsAltUrl = (url: string) => url.replace(/\.m3u8(\?|$)/i, ".ts$1");
+
+function baseChain(item: MediaItem): Engine[] {
+  const path = (item.url ?? "").split("?")[0].toLowerCase();
+  if (item.type === "live" && XTREAM_LIVE_M3U8.test(path)) return ["ts-alt", "hls", "native-proxy"];
+  if (path.includes(".m3u8")) return ["hls", "native-proxy"];
+  if (path.endsWith(".ts")) return ["mpegts", "hls"];
+  if (VOD_EXT.test(path)) return ["native", "native-proxy"];
+  return item.type === "live" ? ["hls", "mpegts", "native-proxy"] : ["native", "native-proxy", "hls"];
+}
+
+// El motor que funcionó con cada fuente se recuerda: el siguiente canal arranca directamente
+// con él, sin perder tiempo probando los que ese servidor no admite.
+const engineKey = (item: MediaItem) => `titan.engine.${item.sourceId}.${item.type === "live" ? "live" : "vod"}`;
+function engineChain(item: MediaItem): Engine[] {
+  const chain = baseChain(item);
+  let won: string | null = null;
+  try {
+    won = localStorage.getItem(engineKey(item));
+  } catch {
+    /* sin almacenamiento */
+  }
+  const i = won ? chain.indexOf(won as Engine) : -1;
+  return i > 0 ? [chain[i], ...chain.filter((_, j) => j !== i)] : chain;
+}
+function rememberEngine(item: MediaItem, e: Engine) {
+  try {
+    localStorage.setItem(engineKey(item), e);
+  } catch {
+    /* sin almacenamiento */
+  }
+}
+
+// Ajustes adaptativos: menos búfer en Android/TV y equipos con poca RAM,
+// manteniendo una subida rápida de calidad cuando la conexión lo permite.
+const deviceMemoryGb = typeof navigator === "undefined" ? undefined : (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+const lowMemoryDevice = isAndroid() || (deviceMemoryGb != null && deviceMemoryGb <= 2);
+const HLS_CONFIG: Partial<Hls["config"]> = {
+  enableWorker: true,
+  lowLatencyMode: false,
+  startFragPrefetch: true, // pide el primer segmento mientras se prepara el decodificador
+  testBandwidth: false,
+  startLevel: -1,
+  abrEwmaDefaultEstimate: lowMemoryDevice ? 1_800_000 : 2_500_000,
+  capLevelToPlayerSize: true, // no decodificar 4K en una pantalla 1080p
+  maxBufferLength: lowMemoryDevice ? 10 : 16,
+  maxMaxBufferLength: lowMemoryDevice ? 20 : 30,
+  maxBufferSize: (lowMemoryDevice ? 12 : 24) * 1000 * 1000,
+  backBufferLength: lowMemoryDevice ? 5 : 8,
+  liveSyncDurationCount: 3,
+  liveMaxLatencyDurationCount: 8,
+  maxBufferHole: 0.5,
+  nudgeMaxRetry: 8,
+  manifestLoadingTimeOut: 8000,
+  manifestLoadingMaxRetry: 2,
+  levelLoadingTimeOut: 8000,
+  fragLoadingTimeOut: 12000,
+  fragLoadingMaxRetry: 6,
+  fragLoadingRetryDelay: 300,
+};
+
+export function Player() {
+  const { item, queue } = useApp((s) => s.player);
+  const open = !!item;
+  // Al cerrar el reproductor el foco vuelve a la tarjeta/canal desde el que se abrió.
+  const restoreFocus = useRef<(() => void) | null>(null);
+  if (open && !restoreFocus.current) restoreFocus.current = captureFocus();
+  useEffect(() => {
+    if (!open && restoreFocus.current) {
+      restoreFocus.current();
+      restoreFocus.current = null;
+    }
+  }, [open]);
+  // Botón atrás (Android / navegador) cierra el reproductor
+  useEffect(() => {
+    if (!open) return;
+    history.pushState({ titanPlayer: true }, "");
+    const onPop = () => useApp.getState().closePlayer();
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [open]);
+  // La guía sigue abierta al cambiar de canal (como en Magis).
+  const [guideOpen, setGuideOpen] = useState(false);
+  useEffect(() => {
+    if (!open) setGuideOpen(false);
+  }, [open]);
+  if (!item) return null;
+  return <PlayerInner key={item.key} item={item} queue={queue} guideOpen={guideOpen} setGuideOpen={setGuideOpen} />;
+}
+
+function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem; queue: MediaItem[]; guideOpen: boolean; setGuideOpen: (v: boolean) => void }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const tsRef = useRef<mpegts.Player | null>(null);
+  const hideTimer = useRef<number>(0);
+  const panelOpen = useRef(false);
+  const lastSave = useRef(0);
+
+  const play = useApp((s) => s.play);
+  const closePlayer = useApp((s) => s.closePlayer);
+  const recordHistory = useApp((s) => s.recordHistory);
+  const toggleFavorite = useApp((s) => s.toggleFavorite);
+  const fav = useApp((s) => s.favorites.some((f) => f.key === item.key));
+  const autoplayNext = useApp((s) => s.settings.autoplayNext);
+  const source = useApp((s) => s.sources.find((x) => x.id === item.sourceId));
+  const resumeAt = useApp.getState().history.find((h) => h.item.key === item.key)?.position;
+
+  const chain = useMemo(() => engineChain(item), [item]);
+  const [engineIdx, setEngineIdx] = useState(0);
+  const [reloadTick, setReloadTick] = useState(0);
+  const [startMs, setStartMs] = useState<number | null>(null);
+  // Motivo del fallo de cada motor, para explicar el error (p. ej. vídeo H.265/HEVC).
+  const failures = useRef<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [time, setTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [controls, setControls] = useState(true);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [shortEpg, setShortEpg] = useState<EpgProgram[]>([]);
+  const [menu, setMenu] = useState<"tracks" | "group" | null>(null);
+  const guideSearch = useRef<HTMLInputElement>(null);
+  const fit = useApp((s) => s.settings.videoFit);
+  const setSettings = useApp((s) => s.setSettings);
+  const [fitToast, setFitToast] = useState<string | null>(null);
+  const fitTimer = useRef(0);
+  // Tamaño real de la pantalla/ventana y del vídeo, para el ajuste automático.
+  const [box, setBox] = useState({ w: window.innerWidth, h: window.innerHeight });
+  const [vsize, setVsize] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setBox({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const cycleFit = () => {
+    const n = nextFit(fit);
+    setSettings({ videoFit: n });
+    setFitToast(fitLabel(n));
+    window.clearTimeout(fitTimer.current);
+    fitTimer.current = window.setTimeout(() => setFitToast(null), 1800);
+  };
+  panelOpen.current = guideOpen || menu !== null;
+
+  const isLive = item.type === "live";
+  const idx = queue.findIndex((q) => q.key === item.key);
+  const prevItem = idx > 0 ? queue[idx - 1] : null;
+  const nextItem = idx >= 0 && idx < queue.length - 1 ? queue[idx + 1] : null;
+
+  // EPG
+  const epgIndex = useEpg((s) => s.index);
+  const epgList = useMemo(() => {
+    if (!isLive) return undefined;
+    const fromIdx = item.epgId ? epgIndex?.get(item.epgId.toLowerCase()) : undefined;
+    return fromIdx?.length ? fromIdx : shortEpg;
+  }, [epgIndex, item, isLive, shortEpg]);
+  const { now, next } = nowNext(epgList);
+
+  useEffect(() => {
+    if (isLive && source?.kind === "xtream" && item.rawId) {
+      xtreamShortEpg(source as XtreamSource, item.rawId).then(setShortEpg).catch(() => {});
+    }
+  }, [isLive, item.rawId, source]);
+
+  const destroy = useCallback(() => {
+    hlsRef.current?.destroy();
+    hlsRef.current = null;
+    if (tsRef.current) {
+      try {
+        tsRef.current.pause();
+        tsRef.current.unload();
+        tsRef.current.detachMediaElement();
+        tsRef.current.destroy();
+      } catch {
+        /* ignorar */
+      }
+      tsRef.current = null;
+    }
+    const v = videoRef.current;
+    if (v) {
+      v.removeAttribute("src");
+      v.load();
+    }
+  }, []);
+
+  const tryNext = useCallback(
+    (why: string) => {
+      if (failures.current.some((f) => f.startsWith(`${chain[engineIdx]}:`))) return; // ya contado
+      console.warn("[Titan] motor falló:", chain[engineIdx], why);
+      failures.current.push(`${chain[engineIdx]}: ${why}`);
+      if (engineIdx < chain.length - 1) setEngineIdx((i) => i + 1);
+      else {
+        setLoading(false);
+        setError(why);
+      }
+    },
+    [chain, engineIdx],
+  );
+
+  // Carga del flujo con el motor actual
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !item.url) {
+      setError("Este contenido no tiene URL de reproducción");
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    // No precargar contenido completo: reduce red y memoria, sobre todo en Fire TV.
+    v.preload = isLive ? "none" : "metadata";
+    destroy();
+    const engine = chain[engineIdx];
+    const isLast = engineIdx >= chain.length - 1;
+    const opts = { ua: item.ua, ref: item.referer };
+    const startAt = !isLive && resumeAt && resumeAt > 30 ? resumeAt : 0;
+    const t0 = performance.now();
+    let started = false;
+    let disposed = false;
+    const timers: number[] = [];
+    const later = (ms: number, f: () => void) => timers.push(window.setTimeout(() => !disposed && f(), ms));
+
+    const onReady = () => {
+      if (startAt && v.duration && startAt < v.duration - 60) v.currentTime = startAt;
+      v.play().catch(() => setPaused(true));
+    };
+    const onPlaying = () => {
+      if (started) return;
+      started = true;
+      setStartMs(Math.round(performance.now() - t0));
+      rememberEngine(item, engine);
+    };
+    v.addEventListener("playing", onPlaying);
+
+    // Si el motor no arranca a tiempo, se pasa al siguiente en vez de esperar al error
+    // (que puede tardar 20–60 s). El último motor tiene todo el tiempo que necesite.
+    if (!isLast) later(engine === "ts-alt" ? 6000 : isLive ? 10000 : 15000, () => !started && tryNext("tardó demasiado en arrancar"));
+    // El último motor tampoco espera para siempre: sin imagen en 25 s (directo) o 45 s (VOD) se avisa.
+    else later(isLive ? 25000 : 45000, () => !started && tryNext("tardó demasiado en arrancar"));
+
+    if (engine === "hls") {
+      if (Hls.isSupported()) {
+        const hls = new Hls(HLS_CONFIG);
+        hlsRef.current = hls;
+        let mediaRecoveries = 0;
+        hls.on(Hls.Events.MANIFEST_PARSED, onReady);
+        hls.on(Hls.Events.ERROR, (_e, data) => {
+          if (!data.fatal) return;
+          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
+            mediaRecoveries++;
+            hls.recoverMediaError();
+            return;
+          }
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && started) {
+            hls.startLoad(); // corte de red con el canal ya en marcha: reintentar sin cambiar de motor
+            return;
+          }
+          tryNext(`HLS: ${data.details}`);
+        });
+        hls.loadSource(proxify(item.url, opts));
+        hls.attachMedia(v);
+      } else if (v.canPlayType("application/vnd.apple.mpegurl")) {
+        v.src = proxify(item.url, opts);
+        v.addEventListener("loadedmetadata", onReady, { once: true });
+      } else tryNext("HLS no soportado");
+    } else if (engine === "mpegts" || engine === "ts-alt") {
+      if (mpegts.getFeatureList().mseLivePlayback) {
+        const url = engine === "ts-alt" ? tsAltUrl(item.url) : item.url;
+        const p = mpegts.createPlayer(
+          { type: "mpegts", isLive, url: proxify(url, opts) },
+          {
+            enableWorker: true,
+            lazyLoad: false,
+            // Arranque inmediato: sin "stash" previo de 384 KB antes de entregar datos.
+            enableStashBuffer: !isLive,
+            stashInitialSize: 128 * 1024,
+            autoCleanupSourceBuffer: true,
+            autoCleanupMaxBackwardDuration: 30,
+            autoCleanupMinBackwardDuration: 10,
+            // Seguir el directo acelerando un poco (1.1×) en vez de saltar: sin cortes visibles.
+            liveBufferLatencyChasing: false,
+            liveSync: isLive,
+            liveSyncMaxLatency: 6,
+            liveSyncTargetLatency: 3,
+            liveSyncPlaybackRate: 1.1,
+          },
+        );
+        tsRef.current = p;
+        p.on(mpegts.Events.ERROR, (type: string, detail: string) => {
+          if (started && type === mpegts.ErrorTypes.NETWORK_ERROR) {
+            // Corte momentáneo con el canal ya en marcha: reconectar el mismo motor.
+            later(500, () => setReloadTick((t) => t + 1));
+            return;
+          }
+          tryNext(`MPEG-TS: ${type} ${detail}`);
+        });
+        p.attachMediaElement(v);
+        p.load();
+        v.addEventListener("loadedmetadata", onReady, { once: true });
+        Promise.resolve(p.play()).catch(() => {});
+      } else tryNext("MPEG-TS no soportado");
+    } else {
+      v.src = engine === "native" ? item.url : proxify(item.url, opts);
+      v.addEventListener("loadedmetadata", onReady, { once: true });
+    }
+
+    // Anticongelamiento: si la imagen se queda parada, se recupera sola.
+    let stallTimer = 0;
+    let stalls = 0;
+    const clearStall = () => window.clearTimeout(stallTimer);
+    const onWaiting = () => {
+      if (!started) return;
+      clearStall();
+      stallTimer = window.setTimeout(() => {
+        if (disposed || !v.paused && v.readyState >= 3) return;
+        stalls++;
+        const b = v.buffered;
+        const end = b.length ? b.end(b.length - 1) : 0;
+        if (end - v.currentTime > 1) {
+          v.currentTime = Math.min(end - 0.5, v.currentTime + 1); // saltar un hueco del búfer
+        } else if (hlsRef.current) {
+          const live = hlsRef.current.liveSyncPosition;
+          if (isLive && live) v.currentTime = live;
+          hlsRef.current.startLoad();
+        } else if (stalls <= 3) {
+          setReloadTick((t) => t + 1); // reconectar el flujo (mpegts / nativo)
+        }
+        v.play().catch(() => {});
+      }, isLive ? 4000 : 6000);
+    };
+    v.addEventListener("waiting", onWaiting);
+    v.addEventListener("playing", clearStall);
+
+    return () => {
+      disposed = true;
+      timers.forEach((t) => window.clearTimeout(t));
+      clearStall();
+      v.removeEventListener("playing", onPlaying);
+      v.removeEventListener("waiting", onWaiting);
+      v.removeEventListener("playing", clearStall);
+      destroy();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engineIdx, item.url, reloadTick]);
+
+  // Eventos del <video>
+  useEffect(() => {
+    const v = videoRef.current!;
+    const on = (ev: string, fn: () => void) => v.addEventListener(ev, fn);
+    const handlers: Array<[string, () => void]> = [
+      ["playing", () => (setLoading(false), setPaused(false))],
+      ["pause", () => setPaused(true)],
+      ["waiting", () => setLoading(true)],
+      ["canplay", () => setLoading(false)],
+      ["timeupdate", () => {
+        setTime(v.currentTime);
+        if (!isLive && Date.now() - lastSave.current > 10000) {
+          lastSave.current = Date.now();
+          recordHistory(item, v.currentTime, v.duration);
+        }
+      }],
+      ["durationchange", () => setDuration(isFinite(v.duration) ? v.duration : 0)],
+      ["resize", () => setVsize({ w: v.videoWidth, h: v.videoHeight })],
+      ["loadedmetadata", () => setVsize({ w: v.videoWidth, h: v.videoHeight })],
+      ["volumechange", () => setMuted(v.muted)],
+      ["error", () => {
+        const c = v.error?.code;
+        if (chain[engineIdx]?.startsWith("native")) tryNext(c === 4 ? "Formato o códec no soportado por este dispositivo" : `Error de vídeo (${c})`);
+      }],
+      ["ended", () => {
+        if (!isLive) recordHistory(item, 0, v.duration);
+        if (autoplayNext && nextItem && !isLive) play(nextItem, queue);
+      }],
+    ];
+    handlers.forEach(([e, f]) => on(e, f));
+    return () => handlers.forEach(([e, f]) => v.removeEventListener(e, f));
+  }, [autoplayNext, chain, engineIdx, isLive, item, nextItem, play, queue, recordHistory, tryNext]);
+
+  const close = useCallback(() => {
+    const v = videoRef.current;
+    if (v && !isLive && v.currentTime > 5) recordHistory(item, v.currentTime, v.duration);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (history.state?.titanPlayer) history.back();
+    else closePlayer();
+  }, [closePlayer, isLive, item, recordHistory]);
+
+  const poke = useCallback(() => {
+    setControls(true);
+    window.clearTimeout(hideTimer.current);
+    hideTimer.current = window.setTimeout(() => {
+      if (!panelOpen.current) setControls(false);
+    }, 5000);
+  }, []);
+
+  useEffect(() => {
+    poke();
+    return () => window.clearTimeout(hideTimer.current);
+  }, [poke]);
+
+  useEffect(() => {
+    const onFs = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, []);
+
+  // Mando: cuando la barra aparece (o se cierra la guía) el foco va al botón Reproducir/Pausa,
+  // nunca a "Volver" ni a un botón invisible.
+  const playBtnRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!controls || guideOpen || menu) return;
+    const a = document.activeElement;
+    if (!a || a === document.body || a === rootRef.current || !rootRef.current?.contains(a)) focusEl(playBtnRef.current);
+  }, [controls, guideOpen, menu]);
+
+  const togglePlay = () => {
+    const v = videoRef.current!;
+    if (v.paused) v.play().catch(() => {});
+    else v.pause();
+  };
+  const seek = (d: number) => {
+    const v = videoRef.current!;
+    if (!isLive) v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + d));
+  };
+  const zap = (target: MediaItem | null) => target && play(target, queue);
+  const toggleFs = () => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else rootRef.current?.requestFullscreen?.().catch(() => {});
+  };
+  const openHelp = async (kind: "hevc" | "vlc") => {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_help", { kind });
+    } catch (e) {
+      toast.error(errMsg(e));
+    }
+  };
+  const openVlc = async () => {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_in_vlc", { url: item.url });
+      videoRef.current?.pause();
+    } catch (e) {
+      toast.error(errMsg(e), { action: { label: "Descargar VLC", onClick: () => openHelp("vlc") } });
+    }
+  };
+  // ¿Fallaron los motores por el formato de vídeo (normalmente H.265/HEVC) y no por la red?
+  const codecProblem =
+    !!error &&
+    (failures.current.some((f) => /codec|MSEError|bufferAppend/i.test(f)) ||
+      (failures.current.length > 0 && failures.current.every((f) => /no soportado/i.test(f))));
+  const desktop = isTauri() && !isAndroid();
+
+  // Teclado / mando (atajos de Magis Windows y Roku):
+  //  Esc/Atrás: cierra guía/menú → oculta barra → sale · Espacio: pausa · G: guía · F/F11: pantalla completa
+  //  RePág/AvPág o ↑/↓ (barra oculta): canal ±   ·   ←/→ (barra oculta): −15 s / +30 s   ·   ◀◀ ▶▶: ±60 s
+  //  OK o ← en TV en vivo con la barra oculta: abre la guía (como en Roku)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const k = e.key;
+      const tgt = e.target as HTMLInputElement;
+      const isRange = tgt?.tagName === "INPUT" && tgt.type === "range";
+      const typing = tgt?.tagName === "INPUT" && !isRange;
+      const back = k === "Escape" || k === "GoBack" || k === "BrowserBack" || (k === "Backspace" && !typing);
+      const stop = () => {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      };
+      if (back) {
+        stop();
+        if (menu) setMenu(null);
+        else if (guideOpen) setGuideOpen(false);
+        else if (controls && k !== "Escape") setControls(false);
+        else close();
+        return;
+      }
+      if (k === "PageUp" || k === "ChannelUp") return stop(), zap(prevItem), poke();
+      if (k === "PageDown" || k === "ChannelDown") return stop(), zap(nextItem), poke();
+      if (k === "MediaPlayPause" || (k === " " && !typing)) return stop(), togglePlay(), poke();
+      if (k === "MediaRewind") return stop(), seek(-60), poke();
+      if (k === "MediaFastForward") return stop(), seek(60), poke();
+      if (typing) return;
+      // Barra de progreso enfocada: ←/→ saltan 15 s (no 1 s como haría el control nativo).
+      if (isRange && (k === "ArrowLeft" || k === "ArrowRight")) return stop(), seek(k === "ArrowLeft" ? -15 : 15), poke();
+      if (k === "F11" || k === "f" || k === "F") return stop(), toggleFs();
+      if (k === "g" || k === "G") return stop(), setGuideOpen(!guideOpen);
+      if (k === "a" || k === "A") return stop(), cycleFit(), poke();
+
+      if (guideOpen || menu) {
+        // En la guía, escribir empieza a buscar (como PlayerGuideWindow).
+        if (guideOpen && k.length === 1 && /\S/.test(k) && !e.ctrlKey && !e.metaKey) guideSearch.current?.focus();
+        return; // flechas: navegación normal dentro del panel
+      }
+      if (!controls) {
+        stop();
+        if (k === "ArrowUp") isLive && zap(prevItem);
+        else if (k === "ArrowDown") isLive && zap(nextItem);
+        else if (k === "ArrowLeft") isLive ? setGuideOpen(true) : seek(-15);
+        else if (k === "ArrowRight") !isLive && seek(30);
+        else if (k === "Enter") isLive ? setGuideOpen(true) : togglePlay();
+        poke();
+      } else poke();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
+
+  // Mientras la guía o un menú estén abiertos la barra no se oculta.
+  useEffect(() => {
+    if (guideOpen || menu) {
+      setControls(true);
+      window.clearTimeout(hideTimer.current);
+    } else poke();
+  }, [guideOpen, menu, poke]);
+
+  const progress = duration ? (time / duration) * 100 : 0;
+  const liveProgress = now ? ((Date.now() - now.start) / (now.end - now.start)) * 100 : 0;
+
+  return (
+    <div
+      ref={rootRef}
+      data-nav-layer
+      tabIndex={-1}
+      className={cn("player-root fixed inset-0 z-50 bg-black text-white outline-none select-none", !controls && "cursor-none")}
+      onMouseMove={poke}
+      onTouchStart={poke}
+    >
+      <video ref={videoRef} style={videoStyle(fit, box.w, box.h, vsize.w, vsize.h)} playsInline onClick={() => (controls ? togglePlay() : poke())} />
+
+      {fitToast && (
+        <div className="pointer-events-none absolute left-1/2 top-1/3 z-10 -translate-x-1/2 rounded-full bg-black/75 px-5 py-2 text-sm font-semibold">
+          Pantalla: {fitToast}
+        </div>
+      )}
+
+      {loading && !error && (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center">
+          <Loader2 className="size-14 animate-spin text-[#a8c7fa]" />
+        </div>
+      )}
+
+      {error && (
+        <div className="absolute inset-0 grid place-items-center bg-black/80 p-6">
+          <div className="max-w-lg space-y-4 text-center">
+            {codecProblem ? (
+              <>
+                <p className="text-lg font-semibold">Este canal usa vídeo H.265 (HEVC)</p>
+                <p className="text-sm text-white/70">
+                  {desktop
+                    ? "Windows necesita la extensión gratuita «Extensiones de vídeo HEVC» para reproducirlo dentro de Titan TV. Instálala una vez desde Microsoft Store, reinicia Titan TV y el canal abrirá. También puedes abrirlo en VLC."
+                    : "Este equipo no puede decodificar ese formato dentro de la app. Prueba otro canal de la misma categoría (suele haber versión HD/SD en H.264)."}
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-lg font-semibold">No se pudo reproducir</p>
+                <p className="text-sm text-white/70">{/HTTP|403|404|401|NetworkError|tardó/i.test(failures.current.join(" ")) ? "El servidor no respondió o rechazó el canal (puede estar caído o sin cupo de conexiones)." : error}</p>
+              </>
+            )}
+            <div className="flex flex-wrap justify-center gap-2">
+              {codecProblem && desktop && (
+                <button className="h-11 rounded-full bg-[#a8c7fa] px-6 font-medium text-[#003258]" onClick={() => openHelp("hevc")}>
+                  Instalar soporte HEVC (gratis)
+                </button>
+              )}
+              <button
+                className={cn("h-11 rounded-full px-6 font-medium", codecProblem && desktop ? "bg-white/10" : "bg-[#a8c7fa] text-[#003258]")}
+                onClick={() => {
+                  failures.current = [];
+                  setEngineIdx(0);
+                  setReloadTick((t) => t + 1);
+                }}
+              >
+                Reintentar
+              </button>
+              {desktop && (
+                <button className="h-11 rounded-full bg-white/10 px-6 font-medium" onClick={openVlc}>
+                  Abrir en VLC
+                </button>
+              )}
+              <button className="h-11 rounded-full bg-white/10 px-6 font-medium" onClick={close}>
+                Volver
+              </button>
+            </div>
+            {failures.current.length > 0 && <p className="text-[11px] text-white/35">Detalles: {failures.current.join(" · ")}</p>}
+          </div>
+        </div>
+      )}
+
+      {/* Capa de controles */}
+      <div className={cn("absolute inset-0 flex flex-col justify-between transition-opacity duration-300", controls ? "opacity-100" : "pointer-events-none opacity-0")}>
+        <div className="flex items-center gap-3 bg-gradient-to-b from-black/80 to-transparent p-4 pt-[max(var(--safe-top),16px)]">
+          <CtrlBtn label="Volver" onClick={close}>
+            <ArrowLeft />
+          </CtrlBtn>
+          {item.poster && isLive && <img src={item.poster} alt="" className="h-9 w-9 rounded-lg bg-white/10 object-contain p-0.5" />}
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-lg font-semibold">{item.seriesTitle && item.type === "episode" ? `${item.seriesTitle} · ` : ""}{item.title}</p>
+            {item.type === "episode" && item.season != null && (
+              <p className="text-xs text-white/60">Temporada {item.season} · Episodio {item.episode}</p>
+            )}
+            {startMs != null && (
+              <p className="text-[11px] text-white/50" title="Tiempo desde que se pidió el canal hasta ver la imagen">
+                ⚡ Arrancó en {(startMs / 1000).toFixed(1)} s
+              </p>
+            )}
+          </div>
+          <CtrlBtn label={fav ? "Quitar de favoritos" : "Añadir a favoritos"} onClick={() => toggleFavorite(item)}>
+            <Star className={cn(fav && "fill-[#fdd663] text-[#fdd663]")} />
+          </CtrlBtn>
+          {isTauri() && !isAndroid() && (
+            <CtrlBtn label="Abrir en VLC" onClick={openVlc}>
+              <ExternalLink />
+            </CtrlBtn>
+          )}
+        </div>
+
+        <div className="space-y-3 bg-gradient-to-t from-black/90 via-black/60 to-transparent p-4 pb-[max(var(--safe-bottom),16px)]">
+          {isLive && (now || next) && (
+            <div className="max-w-2xl space-y-1.5">
+              {now && (
+                <>
+                  <p className="text-sm">
+                    <span className="mr-2 rounded bg-[#d93025] px-1.5 py-0.5 text-[10px] font-bold">EN VIVO</span>
+                    <span className="font-semibold">{now.title}</span>
+                    <span className="ml-2 text-white/60">{fmtTime(now.start)} – {fmtTime(now.end)}</span>
+                  </p>
+                  <div className="h-1 w-full max-w-md overflow-hidden rounded-full bg-white/20">
+                    <div className="h-full rounded-full bg-[#a8c7fa]" style={{ width: `${liveProgress}%` }} />
+                  </div>
+                </>
+              )}
+              {next && <p className="text-xs text-white/60">A continuación: {fmtTime(next.start)} {next.title}</p>}
+            </div>
+          )}
+
+          {!isLive && (
+            <div className="flex items-center gap-3 text-xs tabular-nums">
+              <span>{fmtDuration(time)}</span>
+              <input
+                type="range"
+                min={0}
+                max={duration || 0}
+                step={1}
+                value={time}
+                onChange={(e) => (videoRef.current!.currentTime = Number(e.target.value))}
+                className="h-1 flex-1 cursor-pointer accent-[#a8c7fa]"
+                style={{ background: `linear-gradient(to right, #a8c7fa ${progress}%, rgba(255,255,255,.25) ${progress}%)` }}
+                aria-label="Posición"
+              />
+              <span>{fmtDuration(duration)}</span>
+            </div>
+          )}
+
+          <div className="flex items-center justify-center gap-2 sm:gap-4">
+            {isLive ? (
+              <CtrlBtn label="Canal anterior" onClick={() => zap(prevItem)} disabled={!prevItem}>
+                <ChevronUp />
+              </CtrlBtn>
+            ) : (
+              <CtrlBtn label="Retroceder 15 s" onClick={() => seek(-15)}>
+                <RotateCcw />
+              </CtrlBtn>
+            )}
+            <button
+              ref={playBtnRef}
+              aria-label={paused ? "Reproducir" : "Pausa"}
+              onClick={togglePlay}
+              className="grid size-16 place-items-center rounded-full bg-[#a8c7fa] text-[#003258] transition-transform active:scale-95"
+            >
+              {paused ? <Play className="size-7 fill-current" /> : <Pause className="size-7 fill-current" />}
+            </button>
+            {isLive ? (
+              <CtrlBtn label="Canal siguiente" onClick={() => zap(nextItem)} disabled={!nextItem}>
+                <ChevronDown />
+              </CtrlBtn>
+            ) : (
+              <CtrlBtn label="Avanzar 15 s" onClick={() => seek(15)}>
+                <RotateCw />
+              </CtrlBtn>
+            )}
+            {!isLive && nextItem && (
+              <CtrlBtn label="Siguiente episodio" onClick={() => zap(nextItem)}>
+                <SkipForward />
+              </CtrlBtn>
+            )}
+            <div className="mx-1 h-8 w-px bg-white/20" />
+            <CtrlBtn label={muted ? "Activar sonido" : "Silenciar"} onClick={() => (videoRef.current!.muted = !muted)}>
+              {muted ? <VolumeX /> : <Volume2 />}
+            </CtrlBtn>
+            {isLive && (
+              <CtrlBtn label="Guía (G)" onClick={() => setGuideOpen(!guideOpen)}>
+                <ListVideo />
+              </CtrlBtn>
+            )}
+            <CtrlBtn label={`Ajustar pantalla: ${fitLabel(fit)} (A)`} onClick={cycleFit}>
+              <Proportions />
+            </CtrlBtn>
+            <CtrlBtn label="Pantalla completa" onClick={toggleFs}>
+              {fullscreen ? <Minimize /> : <Maximize />}
+            </CtrlBtn>
+          </div>
+          {isLive && (
+            <p className="hidden text-center text-[11px] text-white/40 md:block">
+              ↑/↓ cambia de canal · G guía · A ajustar pantalla · Esc sale
+            </p>
+          )}
+        </div>
+      </div>
+      {guideOpen && (
+        <PlayerGuide
+          ref={guideSearch}
+          current={item}
+          queue={queue.length ? queue : [item]}
+          onPick={(i, q) => (i.key === item.key ? setGuideOpen(false) : play(i, q))}
+          onClose={() => setGuideOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+function CtrlBtn({ label, children, onClick, disabled }: { label: string; children: React.ReactNode; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      disabled={disabled}
+      className="grid size-12 place-items-center rounded-full text-white transition-colors hover:bg-white/15 focus-visible:bg-white/20 disabled:opacity-30 [&_svg]:size-6"
+    >
+      {children}
+    </button>
+  );
+}

@@ -1,0 +1,205 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, Play, Star, X } from "lucide-react";
+import { captureFocus } from "@/lib/spatialNav";
+import { useApp } from "@/stores/app";
+import { omdbMovie, tvmazeShow, type Meta } from "@/lib/metadata";
+import { xtreamEpisodes } from "@/lib/xtream";
+import { jellyfinEpisodes } from "@/lib/jellyfin";
+import type { JellyfinSource, MediaItem, XtreamSource } from "@/lib/types";
+import { Button } from "@/components/ui/button";
+import { Poster } from "./Cards";
+import { cn, errMsg } from "@/lib/utils";
+
+export function DetailSheet({ item, onClose }: { item: MediaItem; onClose: () => void }) {
+  const play = useApp((s) => s.play);
+  const toggleFavorite = useApp((s) => s.toggleFavorite);
+  const fav = useApp((s) => s.favorites.some((f) => f.key === item.key));
+  const omdbKey = useApp((s) => s.settings.omdbKey);
+  const source = useApp((s) => s.sources.find((x) => x.id === item.sourceId));
+  const catalog = useApp((s) => s.catalog);
+  const history = useApp((s) => s.history);
+
+  const [meta, setMeta] = useState<Meta | null>(null);
+  const [episodes, setEpisodes] = useState<MediaItem[] | null>(null);
+  const [epError, setEpError] = useState<string | null>(null);
+  const [season, setSeason] = useState<number | null>(null);
+
+  const isSeries = item.type === "series";
+
+  useEffect(() => {
+    let alive = true;
+    (isSeries ? tvmazeShow(item.title) : omdbMovie(item.title, omdbKey)).then((m) => alive && setMeta(m));
+    return () => {
+      alive = false;
+    };
+  }, [isSeries, item.title, omdbKey]);
+
+  useEffect(() => {
+    if (!isSeries || !source) return;
+    setEpisodes(null);
+    setEpError(null);
+    const p =
+      source.kind === "xtream"
+        ? xtreamEpisodes(source as XtreamSource, item)
+        : source.kind === "jellyfin"
+          ? jellyfinEpisodes(source as JellyfinSource, item)
+          : Promise.resolve(catalog?.episodesBySeries?.[item.key] ?? []);
+    p.then((eps) => {
+      setEpisodes(eps);
+      setSeason(eps[0]?.season ?? 1);
+    }).catch((e) => setEpError(errMsg(e)));
+  }, [catalog, isSeries, item, source]);
+
+  // Cerrar con Esc / atrás. Se registra UNA sola vez (antes se repetía en cada repintado
+  // y se acumulaban entradas en el historial: había que pulsar Atrás varias veces).
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  // Se guarda el foco al pintar (antes de que "Reproducir" lo tome con autoFocus).
+  const [restore] = useState(captureFocus);
+  useEffect(() => {
+    history_push();
+    const onPop = () => {
+      if (window.history.state?.titanSheet) return; // volvimos desde el reproductor
+      onCloseRef.current();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (useApp.getState().player.item) return;
+      if (e.key === "Escape" || e.key === "Backspace" || e.key === "GoBack") {
+        e.preventDefault();
+        window.history.back();
+      }
+    };
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("keydown", onKey);
+      restore();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const seasons = useMemo(() => [...new Set((episodes ?? []).map((e) => e.season ?? 1))].sort((a, b) => a - b), [episodes]);
+  const seasonEps = useMemo(() => (episodes ?? []).filter((e) => (e.season ?? 1) === season), [episodes, season]);
+  const resume = history.find((h) => h.item.key === item.key);
+  const lastEp = isSeries ? history.find((h) => h.item.seriesKey === item.key) : undefined;
+
+  const poster = item.poster || meta?.poster;
+  const plot = item.plot || meta?.plot;
+  const year = item.year || meta?.year;
+  const rating = item.rating && Number(item.rating) > 0 ? item.rating : meta?.rating;
+
+  return (
+    <div data-nav-layer className="fixed inset-0 z-40 flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-6" onClick={() => window.history.back()}>
+      <div
+        className="relative flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl bg-card shadow-2xl sm:rounded-3xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {(item.backdrop || poster) && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-72 overflow-hidden opacity-30">
+            <img src={item.backdrop || poster} alt="" className="poster-fade h-full w-full scale-110 object-cover blur-2xl" />
+          </div>
+        )}
+        <button aria-label="Cerrar" onClick={() => window.history.back()} className="absolute right-3 top-3 z-10 grid size-10 place-items-center rounded-full bg-black/40 text-white hover:bg-black/60">
+          <X className="size-5" />
+        </button>
+
+        <div className="relative overflow-y-auto p-5 sm:p-7">
+          <div className="flex flex-col gap-6 sm:flex-row">
+            <div className="mx-auto w-40 shrink-0 sm:mx-0 sm:w-52">
+              <div className="aspect-[2/3] overflow-hidden rounded-2xl bg-muted shadow-lg">
+                <Poster src={poster} title={item.title} className="h-full w-full" />
+              </div>
+            </div>
+            <div className="min-w-0 flex-1 space-y-4">
+              <div>
+                <h2 className="text-2xl font-bold leading-tight sm:text-3xl">{item.title}</h2>
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                  {year && <span>{year}</span>}
+                  {rating && <span className="rounded-full bg-[#fdd663]/15 px-2 py-0.5 font-semibold text-[#f9ab00] dark:text-[#fdd663]">★ {rating}</span>}
+                  {meta?.runtime && meta.runtime !== "N/A" && <span>{meta.runtime}</span>}
+                  {meta?.genre && <span className="truncate">{meta.genre}</span>}
+                </div>
+              </div>
+              {plot && <p className="text-sm leading-relaxed text-muted-foreground">{plot}</p>}
+              {meta?.cast && meta.cast !== "N/A" && <p className="text-xs text-muted-foreground"><span className="font-semibold text-foreground">Reparto:</span> {meta.cast}</p>}
+
+              <div className="flex flex-wrap gap-2">
+                {!isSeries && (
+                  <Button size="lg" autoFocus onClick={() => play(item)}>
+                    <Play className="fill-current" />
+                    {resume?.position && resume.position > 30 ? "Continuar" : "Reproducir"}
+                  </Button>
+                )}
+                {isSeries && lastEp && (
+                  <Button size="lg" autoFocus onClick={() => play(lastEp.item, episodes ?? [])}>
+                    <Play className="fill-current" /> Continuar T{lastEp.item.season} E{lastEp.item.episode}
+                  </Button>
+                )}
+                {isSeries && !lastEp && episodes && episodes.length > 0 && (
+                  <Button size="lg" autoFocus onClick={() => play(episodes[0], episodes)}>
+                    <Play className="fill-current" /> Reproducir T{episodes[0].season ?? 1} E{episodes[0].episode ?? 1}
+                  </Button>
+                )}
+                <Button size="lg" variant="secondary" onClick={() => toggleFavorite(item)}>
+                  <Star className={cn(fav && "fill-[#fdd663] text-[#fdd663]")} />
+                  {fav ? "En favoritos" : "Favorito"}
+                </Button>
+              </div>
+              {meta && <p className="text-[11px] text-muted-foreground/70">Ficha: {meta.source}</p>}
+            </div>
+          </div>
+
+          {isSeries && (
+            <div className="mt-7 space-y-4">
+              {!episodes && !epError && (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" /> Cargando episodios…
+                </div>
+              )}
+              {epError && <p className="text-sm text-destructive">No se pudieron cargar los episodios: {epError}</p>}
+              {episodes && episodes.length === 0 && <p className="text-sm text-muted-foreground">Esta serie no tiene episodios disponibles.</p>}
+              {seasons.length > 0 && (
+                <div className="scrollbar-none flex gap-2 overflow-x-auto">
+                  {seasons.map((s) => (
+                    <button
+                      key={s}
+                      onClick={() => setSeason(s)}
+                      className={cn("h-9 shrink-0 rounded-full px-4 text-sm font-medium", s === season ? "bg-accent text-accent-foreground" : "bg-secondary text-muted-foreground hover:bg-hover")}
+                    >
+                      Temporada {s}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="grid gap-2">
+                {seasonEps.map((ep) => {
+                  const h = history.find((x) => x.item.key === ep.key);
+                  const pct = h?.position && h.duration ? (h.position / h.duration) * 100 : 0;
+                  return (
+                    <button key={ep.key} onClick={() => play(ep, episodes!)} className="flex items-center gap-3 rounded-2xl p-2 text-left hover:bg-hover focus-visible:bg-hover">
+                      <div className="relative aspect-video w-32 shrink-0 overflow-hidden rounded-xl bg-muted">
+                        <Poster src={ep.poster} title={`E${ep.episode}`} className="h-full w-full" />
+                        {pct > 0 && <div className="absolute inset-x-0 bottom-0 h-1 bg-black/50"><div className="h-full bg-primary" style={{ width: `${pct}%` }} /></div>}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-primary">Episodio {ep.episode}</p>
+                        <p className="truncate text-sm font-medium">{ep.title}</p>
+                        {ep.plot && <p className="line-clamp-2 text-xs text-muted-foreground">{ep.plot}</p>}
+                      </div>
+                      <Play className="mr-2 size-5 shrink-0 text-muted-foreground" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function history_push() {
+  window.history.pushState({ titanSheet: true }, "");
+}

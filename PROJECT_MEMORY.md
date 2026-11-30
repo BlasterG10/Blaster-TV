@@ -24,3 +24,12 @@
 - **Verificación realizada:** XAML parseado como XML válido; balance estático de llaves C#; ZIP `/mnt/data/BlasterTV_Jellyfin_M3U_Xtream_Integrated.zip` pasa `unzip -t`.
 - **No verificado:** no hay .NET SDK en este entorno, así que no se ejecutó `dotnet build`; tampoco se probó contra un servidor Jellyfin real. No afirmar que la compilación o reproducción real está confirmada.
 - **Siguiente paso del usuario:** extraer ZIP en una carpeta aparte, compilar/ejecutar en Windows con .NET 10 SDK, conectar su servidor Jellyfin y reportar cualquier error concreto.
+
+## 13. Titan TV 2.0.3 y continuidad entre actualizaciones — 2026-11-29
+
+- Proyecto multiplataforma añadido en `desktop/TitanTV/`; produce Windows (Tauri/NSIS) y Android/Fire TV (Tauri/Android). Mantenerlo separado del cliente WPF `desktop/MagisWindowsNative`.
+- Publicación versionada: etiquetas `titan-tv-v*` ejecutan `.github/workflows/titan-tv-release.yml`, compilan ambos paquetes y crean una versión de GitHub con los instaladores.
+- Regla permanente de datos: antes de cambiar persistencia, empaquetado o identidad de la app, comprobar instalaciones anteriores y proteger fuentes Xtream completas (servidor, usuario, contraseña, formato), favoritos, historial, grupos y ajustes. Mantener estable el identificador Tauri `com.titantv.app` y la clave Zustand `titan-tv`; toda evolución de esquema debe incluir `migrate` y nunca reiniciar la persistencia durante una actualización.
+- Las cuentas Xtream se guardan en el almacenamiento de usuario y las actualizaciones NSIS usan la misma identidad. Las copias entre dispositivos se hacen desde Ajustes → Cuentas y copia de seguridad. No incluir credenciales, IPs locales ni archivos de usuario en el repo o instaladores.
+- Versión preparada: Titan TV 2.0.3; instalador Windows en `desktop/TitanTV/releases/TitanTV-2.0.3-Windows-x64-setup.exe` y artefacto entregado en la carpeta `outputs` del chat.
+- Verificación de 2.0.3: `npx tsc --noEmit --incremental false` y compilación NSIS x64 completadas. No se probó en Fire TV ni se midió RAM en hardware real.
