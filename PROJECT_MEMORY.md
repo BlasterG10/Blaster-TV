@@ -74,3 +74,14 @@
 - APK universal release y Windows x64 compilados localmente; APK versión Android `2000007` / `2.0.7`. SHA-256: APK `EFB0BAFECF66145911EA9539B2C9ED7597E6377392796B6DC9D6CF331FA0F6BA`; Windows `9EC82C3ACA3EF4F898F3ACC627B2E3DF5FC135DC224736ABC740C000EE65CA57`.
 - Publicación 2.0.7 completada: Actions tuvo éxito en Windows, Android/Fire TV y Release. El endpoint `releases/latest/download/app-universal-release.apk` se resolvió a la etiqueta `titan-tv-v2.0.7`.
 - Falta que el usuario comparta el código corto de Downloader para confirmar/configurar su destino; usar la URL estable anterior como destino del código.
+
+## 18. Titan TV 2.0.8 – reproducción fluida en Windows y Android – 2026-11-30
+
+- Solicitud de usuario: maximizar la velocidad de reproducción de Titan TV, sin congelarse ni pausarse, en Android y Windows, y publicar las nuevas versiones en el repo Blaster TV.
+- `src/components/media/Player.tsx`: hls.js con búfer mayor (`maxBufferLength` 12/20 s, `maxMaxBufferLength` 24/40 s), estimación de ancho de banda inicial más alta y EWMA rápido al subir / lento al bajar para reducir cambios de calidad; `highBufferWatchdogPeriod`, `nudgeOffset`, `maxBufferHole` y reintentos de nivel ajustados.
+- mpegts.js: `liveBufferLatencyChasing` activo en directo (aceleración 1.15×, sin saltos), latencia objetivo 2.5 s y `seekType: "range"` en VOD TS.
+- Interfaz: `timeupdate` sólo actualiza la barra cuando los controles están visibles (menos re-render en Fire TV) y el listener de teclado/mando se registra una sola vez mediante ref.
+- Versión 2.0.8 en `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`. Notas en `desktop/TitanTV/releases/2.0.8.md` y `RELEASE_NOTES.md`.
+- Verificación: `npm run build` (tsc + vite) correcto en local; no se compiló NSIS/APK en esta sesión ni se probó en hardware real, así que no afirmar mejoras medidas.
+- Se conserva `com.titantv.app` y la clave Zustand `titan-tv` para actualizar sin perder cuentas, favoritos e historial.
+- Publicación: commit en la rama Titan TV y etiqueta `titan-tv-v2.0.8` para que GitHub Actions genere Windows/APK y el Release.

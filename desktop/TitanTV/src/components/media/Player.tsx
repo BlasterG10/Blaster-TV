@@ -83,22 +83,37 @@ const HLS_CONFIG: Partial<Hls["config"]> = {
   startFragPrefetch: true, // pide el primer segmento mientras se prepara el decodificador
   testBandwidth: false,
   startLevel: -1,
-  abrEwmaDefaultEstimate: lowMemoryDevice ? 1_800_000 : 2_500_000,
+  // Estimación inicial alta para arrancar en buena calidad y bajar sólo si hace falta.
+  abrEwmaDefaultEstimate: lowMemoryDevice ? 2_000_000 : 3_000_000,
+  // Reacciona rápido a la subida de ancho de banda y tarde a bajarlo: menos cambios de calidad (menos cortes).
+  abrEwmaFastLive: lowMemoryDevice ? 3 : 4,
+  abrEwmaSlowLive: lowMemoryDevice ? 9 : 12,
+  abrEwmaFastVoD: lowMemoryDevice ? 3 : 4,
+  abrEwmaSlowVoD: lowMemoryDevice ? 9 : 12,
+  abrBandWidthFactor: 0.9,
+  abrBandWidthUpFactor: 0.7,
   capLevelToPlayerSize: true, // no decodificar 4K en una pantalla 1080p
-  maxBufferLength: lowMemoryDevice ? 10 : 16,
-  maxMaxBufferLength: lowMemoryDevice ? 20 : 30,
-  maxBufferSize: (lowMemoryDevice ? 12 : 24) * 1000 * 1000,
-  backBufferLength: lowMemoryDevice ? 5 : 8,
+  // Más colchón por delante: absorbe tirones de red sin pausar la imagen (VOD y directo).
+  maxBufferLength: lowMemoryDevice ? 12 : 20,
+  maxMaxBufferLength: lowMemoryDevice ? 24 : 40,
+  maxBufferSize: (lowMemoryDevice ? 16 : 30) * 1000 * 1000,
+  backBufferLength: lowMemoryDevice ? 6 : 10,
+  maxStarvationDelay: 4,
+  liveDurationInfinity: true,
   liveSyncDurationCount: 3,
   liveMaxLatencyDurationCount: 8,
-  maxBufferHole: 0.5,
-  nudgeMaxRetry: 8,
+  highBufferWatchdogPeriod: 1, // vigila el búfer cada segundo y reanuda sin esperas
+  nudgeOffset: 0.2,
+  nudgeMaxRetry: 10,
+  maxBufferHole: 0.4,
   manifestLoadingTimeOut: 8000,
   manifestLoadingMaxRetry: 2,
   levelLoadingTimeOut: 8000,
+  levelLoadingMaxRetry: 3,
   fragLoadingTimeOut: 12000,
   fragLoadingMaxRetry: 6,
   fragLoadingRetryDelay: 300,
+  appendErrorMaxRetry: 3,
 };
 
 export function Player() {
@@ -195,6 +210,12 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
     fitTimer.current = window.setTimeout(() => setFitToast(null), 1800);
   };
   panelOpen.current = guideOpen || menu !== null;
+  // La barra de progreso (y el tiempo) sólo se dibujan con los controles visibles.
+  // Evita re-renderizar el reproductor 4 veces por segundo con la barra oculta: clave
+  // para que el directo no dé tirones en Fire TV / Android.
+  const uiActive = useRef(true);
+  uiActive.current = controls || guideOpen || menu !== null;
+
 
   const isLive = item.type === "live";
   const idx = queue.findIndex((q) => q.key === item.key);
@@ -330,12 +351,17 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
             autoCleanupSourceBuffer: true,
             autoCleanupMaxBackwardDuration: 30,
             autoCleanupMinBackwardDuration: 10,
-            // Seguir el directo acelerando un poco (1.1×) en vez de saltar: sin cortes visibles.
-            liveBufferLatencyChasing: false,
+            // Directo: persigue la latencia acelerando suavemente (nunca salta) para que no
+            // se acumule retraso y el canal no se quede congelado esperando al búfer.
+            liveBufferLatencyChasing: isLive,
+            liveBufferLatencyMaxLatency: 6,
+            liveBufferLatencyMinRemain: 0.5,
             liveSync: isLive,
-            liveSyncMaxLatency: 6,
-            liveSyncTargetLatency: 3,
-            liveSyncPlaybackRate: 1.1,
+            liveSyncMaxLatency: 5,
+            liveSyncTargetLatency: 2.5,
+            liveSyncPlaybackRate: 1.15,
+            // VOD en .ts: pedir rangos permite saltar y reanudar sin recargar todo el archivo.
+            ...(isLive ? {} : { seekType: "range" as const }),
           },
         );
         tsRef.current = p;
@@ -406,10 +432,14 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
       ["waiting", () => setLoading(true)],
       ["canplay", () => setLoading(false)],
       ["timeupdate", () => {
-        setTime(v.currentTime);
-        if (!isLive && Date.now() - lastSave.current > 10000) {
-          lastSave.current = Date.now();
-          recordHistory(item, v.currentTime, v.duration);
+        // Sólo se actualiza la interfaz cuando la barra está visible (evita re-renders
+        // constantes durante la reproducción); el guardado de "Continuar viendo" sigue igual.
+        if (!isLive) {
+          if (uiActive.current) setTime(v.currentTime);
+          if (Date.now() - lastSave.current > 10000) {
+            lastSave.current = Date.now();
+            recordHistory(item, v.currentTime, v.duration);
+          }
         }
       }],
       ["durationchange", () => setDuration(isFinite(v.duration) ? v.duration : 0)],
@@ -533,8 +563,11 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
   //  Esc/Atrás: cierra guía/menú → oculta barra → sale · Espacio: pausa · G: guía · F/F11: pantalla completa
   //  RePág/AvPág o ↑/↓ (barra oculta): canal ±   ·   ←/→ (barra oculta): −15 s / +30 s   ·   ◀◀ ▶▶: ±60 s
   //  OK o ← en TV en vivo con la barra oculta: abre la guía (como en Roku)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+  // El manejador se guarda en un ref y el listener de teclado se registra una sola vez.
+  // Antes se volvía a registrar en cada render (y durante la reproducción hay varios por
+  // segundo), lo que provocaba tirones en mandos/TV.
+  const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyHandler.current = (e: KeyboardEvent) => {
       const k = e.key;
       const tgt = e.target as HTMLInputElement;
       const isRange = tgt?.tagName === "INPUT" && tgt.type === "range";
@@ -591,10 +624,12 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
         else if (k === "Enter" || k === "Select" || k === "NumpadEnter" || k === "Center") isLive ? setGuideOpen(true) : togglePlay();
         poke();
       } else poke();
-    };
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keyHandler.current(e);
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  });
+  }, []);
 
   // Mientras la guía o un menú estén abiertos la barra no se oculta.
   useEffect(() => {
