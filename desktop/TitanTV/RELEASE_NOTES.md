@@ -1,9 +1,6 @@
-# Titan TV 2.0.10
+# Titan TV 2.0.11
 
-- Corregido "Aplicación no instalada" en dispositivos Android/Fire TV antiguos: el APK ahora es compatible desde **Android 5.0 (API 21)** en lugar de exigir Android 7.0 (API 24).
-- APK universal con las cuatro arquitecturas: **arm64-v8a, armeabi-v7a, x86 y x86_64** (Fire TV Stick, Android TV, cajas x86 y emuladores).
-- Firma estable `android/titan-release.jks` con v1 + v2 + v3, y librerías nativas empaquetadas en modo legacy para máxima compatibilidad con instaladores antiguos.
-- Se mantienen las mejoras de reproducción fluida de 2.0.8/2.0.9 y se conserva `com.titantv.app`.
-- Si vienes de una versión anterior firmada con otra clave (2.0.8 o antes), desinstálala una sola vez.
-
-Instalador Windows: `releases/TitanTV-2.0.10-Windows-x64-setup.exe`.
+- **Corregido "app no instalada" en Fire TV.** El APK vuelve a la configuración de la 2.0.2, la última que se instaló en el Fire TV: firma solo v2 (sin v1/v3), minSdk 24 (requisito de Tauri) y librerías nativas sin comprimir.
+- Se mantiene la clave estable `android/titan-release.jks`, así que las próximas versiones se instalan encima sin desinstalar.
+- APK universal: arm64-v8a, armeabi-v7a, x86 y x86_64.
+- URL estable para Downloader: https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk

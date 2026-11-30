@@ -95,3 +95,9 @@
 - Verificación local: `npx tauri android build --apk --target aarch64` correcto; `apksigner` confirma firma `CN=Titan TV`, SHA-256 `cbde587482590bef8c4776a75590e88e587e317e3e48ebaf4c3c84cdd08a2eec`.
 - Transición: quien tenga 2.0.8 o anterior debe desinstalarla una vez; desde 2.0.9 las actualizaciones se instalan directamente.
 - Versión 2.0.9 en `package.json`, `tauri.conf.json`, `Cargo.toml` y `Cargo.lock`; notas en `releases/2.0.9.md` y `RELEASE_NOTES.md`. Se publica con la etiqueta `titan-tv-v2.0.9` y se retira el Release antiguo 2.0.8.
+
+## 20. Titan TV 2.0.11 – instalación en Fire TV – 2026-11-30
+- Problema: 2.0.9 y 2.0.10 mostraban "app no instalada" en el Fire TV del usuario sin ninguna versión previa instalada (no era conflicto de firma).
+- 2.0.10 era un APK estructuralmente válido (v1/v2/v3 verificadas, alineación correcta), pero cambiaba varias cosas respecto a 2.0.2, la última que sí instaló en ese Fire TV: firma v1+v2+v3, minSdk 21 y librerías comprimidas (useLegacyPackaging).
+- Cambio: se vuelve a la configuración de 2.0.2 (solo firma v2, minSdk 24, librerías sin comprimir) manteniendo la clave estable titan-release.jks. Release 2.0.10 eliminada.
+- Si aún falla, obtener el error exacto con `adb install` (FIRETV-PRUEBA.bat) para ver el código INSTALL_FAILED_*.

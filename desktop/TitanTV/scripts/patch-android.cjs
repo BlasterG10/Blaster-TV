@@ -53,14 +53,10 @@ if (fs.existsSync(gradle)) {
             storePassword = System.getenv("TITAN_ANDROID_STORE_PASSWORD") ?: "titan-tv-2026"
             keyAlias = System.getenv("TITAN_ANDROID_KEY_ALIAS") ?: "titan"
             keyPassword = System.getenv("TITAN_ANDROID_KEY_PASSWORD") ?: "titan-tv-2026"
-            enableV1Signing = true
+            // Igual que 2.0.2 (la última que instaló en el Fire TV): solo firma v2.
+            enableV1Signing = false
             enableV2Signing = true
-            enableV3Signing = true
-        }
-    }
-    packaging {
-        jniLibs {
-            useLegacyPackaging = true
+            enableV3Signing = false
         }
     }
     buildTypes {`,
@@ -70,13 +66,8 @@ if (fs.existsSync(gradle)) {
       'getByName("release") {\n            signingConfig = signingConfigs.getByName("titan")\n            manifestPlaceholders["usesCleartextTraffic"] = "true"',
     );
   }
-  if (!/enableV3Signing\s*=\s*true/.test(g)) {
-    g = g.replace(/(enableV2Signing\s*=\s*true)/, "$1\n            enableV3Signing = true");
-  }
-  g = g.replace(/minSdk\s*=\s*\d+/, "minSdk = 21");
-  if (!g.includes("useLegacyPackaging")) {
-    g = g.replace(/(\n\s*buildTypes\s*\{)/, "\n    packaging {\n        jniLibs {\n            useLegacyPackaging = true\n        }\n    }\n$1");
-  }
+  // Fire OS: minSdk 24 (requisito de Tauri) y librerías nativas sin comprimir, como en 2.0.2.
+  g = g.replace(/minSdk\s*=\s*\d+/, "minSdk = 24");
   if (!g.includes('useVersion("2.8.7")')) {
     g = g.replace(
       /(\n\s*dependencies\s*\{)/,
@@ -84,7 +75,7 @@ if (fs.existsSync(gradle)) {
     );
   }
   fs.writeFileSync(gradle, g);
-  console.log("build.gradle.kts: firma estable v1+v2+v3, APK instalable desde Android 5.0 (minSdk 21) y librerías nativas compatibles.");
+  console.log("build.gradle.kts: firma estable v2, minSdk 24 (igual que 2.0.2, compatible con Fire TV).");
 }
 
 
