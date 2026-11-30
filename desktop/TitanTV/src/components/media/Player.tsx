@@ -518,17 +518,30 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
         else close();
         return;
       }
-      if (k === "PageUp" || k === "ChannelUp") return stop(), zap(prevItem), poke();
-      if (k === "PageDown" || k === "ChannelDown") return stop(), zap(nextItem), poke();
-      if (k === "MediaPlayPause" || (k === " " && !typing)) return stop(), togglePlay(), poke();
-      if (k === "MediaRewind") return stop(), seek(-60), poke();
-      if (k === "MediaFastForward") return stop(), seek(60), poke();
+      if (k === "PageUp" || k === "ChannelUp" || k === "MediaPreviousTrack") return stop(), zap(prevItem), poke();
+      if (k === "PageDown" || k === "ChannelDown" || k === "MediaNextTrack") return stop(), zap(nextItem), poke();
+      if (k === "MediaPlayPause" || k === "PlayPause" || (k === " " && !typing)) return stop(), togglePlay(), poke();
+      if (k === "MediaPlay" || k === "Play") return stop(), videoRef.current?.play().catch(() => {}), poke();
+      if (k === "MediaPause" || k === "Pause") return stop(), videoRef.current?.pause(), poke();
+      if (k === "MediaRewind") return stop(), isLive ? zap(prevItem) : seek(-60), poke();
+      if (k === "MediaFastForward") return stop(), isLive ? zap(nextItem) : seek(60), poke();
+      if (k === "AudioVolumeMute" || k === "VolumeMute") return stop(), setMuted((m) => !m), poke();
+      if (k === "MediaStop") return stop(), videoRef.current?.pause(), poke();
       if (typing) return;
       // Barra de progreso enfocada: ←/→ saltan 15 s (no 1 s como haría el control nativo).
       if (isRange && (k === "ArrowLeft" || k === "ArrowRight")) return stop(), seek(k === "ArrowLeft" ? -15 : 15), poke();
       if (k === "F11" || k === "f" || k === "F") return stop(), toggleFs();
-      if (k === "g" || k === "G") return stop(), setGuideOpen(!guideOpen);
+      if (k === "g" || k === "G" || k === "Menu" || k === "ContextMenu") return stop(), setGuideOpen(!guideOpen);
       if (k === "a" || k === "A") return stop(), cycleFit(), poke();
+
+      if (k === "Enter" || k === "Select" || k === "NumpadEnter" || k === "Center") {
+        const focused = document.activeElement;
+        if ((guideOpen || menu || controls) && focused instanceof HTMLElement && rootRef.current?.contains(focused) && focused.matches("button:not([disabled]),a[href],[role=button]")) {
+          stop();
+          focused.click();
+          return;
+        }
+      }
 
       if (guideOpen || menu) {
         // En la guía, escribir empieza a buscar (como PlayerGuideWindow).
@@ -541,7 +554,7 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
         else if (k === "ArrowDown") isLive && zap(nextItem);
         else if (k === "ArrowLeft") isLive ? setGuideOpen(true) : seek(-15);
         else if (k === "ArrowRight") !isLive && seek(30);
-        else if (k === "Enter") isLive ? setGuideOpen(true) : togglePlay();
+        else if (k === "Enter" || k === "Select" || k === "NumpadEnter" || k === "Center") isLive ? setGuideOpen(true) : togglePlay();
         poke();
       } else poke();
     };

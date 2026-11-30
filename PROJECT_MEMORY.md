@@ -43,3 +43,11 @@
 - Revisión de OpenCode completada en solo lectura. Se aplicó su observación de rechazar "N/A", limpiar sinopsis HTML y fijar límites de 7 s a OMDb/TVmaze/Xtream; también se revisaron observaciones de RAM y listeners sin modificar motores concurrentes ni aumentar búferes.
 - Claude CLI no está disponible en PATH en esta sesión; se revisó su historial de contribuciones previas al Blaster TV (optimización de carga, guías y catálogo), conservando esos cambios.
 - Pendiente: terminar y publicar instalador 2.0.4; validar APK en GitHub Actions. No afirmar rendimiento comparativo sin mediciones equivalentes en hardware y servidor real.
+
+## 15. Titan TV 2.0.5 — 2026-11-29
+
+- Solicitud de usuario: revisar mandos de Fire TV / Android TV y quitar números totales del inicio en todos los entornos.
+- Normalizar desde `scripts/patch-android.cjs` teclas multimedia, canal +/- y menú desde `MainActivity.dispatchKeyEvent` a `KeyboardEvent` para el reproductor; permitir repetición sólo en cambio de canal.
+- El reproductor mapea Select/Centro, play/pause, stop, rewind/fast-forward, canal +/- y mute; deja las teclas de volumen para el sistema operativo.
+- Quitar los números de las tarjetas de acceso de Inicio sin quitar las tarjetas, y borrar el subtotal del panel de fuente (componentes compartidos cubren Windows, móvil y TV).
+- Actualizar el artefacto con compilación Android y Windows; comprobar con mando físico si está disponible antes de declarar experiencia verificada.

@@ -256,9 +256,9 @@ function Home() {
   }, [catalog, sources]);
 
   const stats = [
-    { to: "/live", icon: Tv, label: "Canales", n: catalog.live.length },
-    { to: "/movies", icon: Film, label: "Películas", n: catalog.movies.length },
-    { to: "/series", icon: Clapperboard, label: "Series", n: catalog.series.length },
+    { to: "/live", icon: Tv, label: "Canales" },
+    { to: "/movies", icon: Film, label: "Películas" },
+    { to: "/series", icon: Clapperboard, label: "Series" },
   ];
   const openItem = (i: MediaItem) => (i.type === "live" ? play(i, catalog.live) : setOpen(i));
 
@@ -272,10 +272,7 @@ function Home() {
             <span className="grid size-10 shrink-0 place-items-center rounded-full bg-accent text-accent-foreground">
               <s.icon className="size-5" />
             </span>
-            <span className="min-w-0">
-              <span className="block text-lg font-semibold leading-tight tabular-nums">{s.n.toLocaleString()}</span>
-              <span className="block truncate text-xs text-muted-foreground">{s.label}</span>
-            </span>
+            <span className="block truncate text-xs text-muted-foreground">{s.label}</span>
           </Link>
         ))}
       </div>

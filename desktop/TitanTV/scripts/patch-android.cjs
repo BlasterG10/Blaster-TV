@@ -107,6 +107,28 @@ ${hook}
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Normalizar teclas multimedia del mando antes de que el WebView/Android las consuma.
+        val remoteKey = when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BUTTON_A -> "Select"
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "MediaPlayPause"
+            KeyEvent.KEYCODE_MEDIA_PLAY -> "MediaPlay"
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> "MediaPause"
+            KeyEvent.KEYCODE_MEDIA_REWIND -> "MediaRewind"
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> "MediaFastForward"
+            KeyEvent.KEYCODE_MEDIA_STOP -> "MediaStop"
+            KeyEvent.KEYCODE_MEDIA_NEXT -> "MediaNextTrack"
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> "MediaPreviousTrack"
+            KeyEvent.KEYCODE_CHANNEL_UP -> "ChannelUp"
+            KeyEvent.KEYCODE_CHANNEL_DOWN -> "ChannelDown"
+            KeyEvent.KEYCODE_MENU -> "Menu"
+            else -> null
+        }
+        if (remoteKey != null) {
+            if (event.action == KeyEvent.ACTION_DOWN && (event.repeatCount == 0 || remoteKey == "ChannelUp" || remoteKey == "ChannelDown")) {
+                web?.evaluateJavascript("window.dispatchEvent(new KeyboardEvent('keydown', {key: '$remoteKey', bubbles: true, cancelable: true}))", null)
+            }
+            return true
+        }
         // Si el foco se fue a otra vista, devolverlo al WebView antes de entregar la tecla.
         val w = web
         if (w != null && event.action == KeyEvent.ACTION_DOWN && !w.hasFocus()) w.requestFocus()

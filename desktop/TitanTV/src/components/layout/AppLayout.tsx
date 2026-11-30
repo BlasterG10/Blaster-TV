@@ -64,7 +64,6 @@ function SourcePanel() {
   const sources = useApp((s) => s.sources);
   const activeId = useApp((s) => s.activeSourceId);
   const status = useApp((s) => s.catalogStatus);
-  const catalog = useApp((s) => s.catalog);
   const setActive = useApp((s) => s.setActive);
   const loadCatalog = useApp((s) => s.loadCatalog);
   const active = sources.find((s) => s.id === activeId);
@@ -99,7 +98,6 @@ function SourcePanel() {
       {(active || activeId === ALL_SOURCES) && (
         <p className="text-[11px] font-medium text-primary">
           {active ? KIND_LABEL[active.kind] : "Combinadas"}
-          {catalog && status === "ready" && ` · ${catalog.live.length.toLocaleString()} canales · ${(catalog.movies.length + catalog.series.length).toLocaleString()} títulos`}
         </p>
       )}
       <Link to="/sources" className="inline-block text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
