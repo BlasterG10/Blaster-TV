@@ -61,4 +61,6 @@
 - Fuente de clasificación: Xtream `mpaa`/`age`/`content_rating`, categorías/títulos; OMDb `Rated`; no confundir rating numérico IMDb/Xtream con una edad.
 - Actualizar versión de Zustand de 2 a 3 conservando settings/source IDs/contraseñas; `parentalPinHash` persiste localmente pero se excluye de la copia de seguridad.
 - Publicación APK: compilar en release (no `--debug`) con `scripts/patch-android.cjs`; el parche conserva firma debug existente y teclado físico.
-- Pendiente: finalizar instalador Windows y APK 2.0.6, publicar etiqueta y revisar acciones CI. No afirmar prueba física del mando sin Fire TV/Android TV conectado.
+- Publicación 2.0.6 completada: compilación local Windows x64 y APK universal release correctas; GitHub Actions concluyó con éxito en Windows, Android/Fire TV y creación de Release `titan-tv-v2.0.6`.
+- SHA-256 local: instalador Windows `04DC6A2CF4CD1121385D3419F115B45B682DD6ECC6D2AD8910691DFB05A82DC4`; APK universal `88B4CFC6D2D2602268BA8EDD52D00F5982A28E6F2045C13954505F05F5AD1925`.
+- El instalador mantiene `com.titantv.app` y la clave Zustand `titan-tv` para permitir actualizar sin perder cuentas Xtream. No se probó el mando en televisor físico ni se comparó rendimiento/RAM en hardware real.
