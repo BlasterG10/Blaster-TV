@@ -72,4 +72,5 @@
 - Actualización compatible, se conserva `com.titantv.app`, Zustand `titan-tv` y las cuentas Xtream existentes.
 - URL de destino estable para el código de Downloader: `https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk`. Falta asociarla al código corto del usuario, que debe compartirlo.
 - APK universal release y Windows x64 compilados localmente; APK versión Android `2000007` / `2.0.7`. SHA-256: APK `EFB0BAFECF66145911EA9539B2C9ED7597E6377392796B6DC9D6CF331FA0F6BA`; Windows `9EC82C3ACA3EF4F898F3ACC627B2E3DF5FC135DC224736ABC740C000EE65CA57`.
-- Pendiente de publicación en el tag/release 2.0.7 y verificar Actions.
+- Publicación 2.0.7 completada: Actions tuvo éxito en Windows, Android/Fire TV y Release. El endpoint `releases/latest/download/app-universal-release.apk` se resolvió a la etiqueta `titan-tv-v2.0.7`.
+- Falta que el usuario comparta el código corto de Downloader para confirmar/configurar su destino; usar la URL estable anterior como destino del código.
