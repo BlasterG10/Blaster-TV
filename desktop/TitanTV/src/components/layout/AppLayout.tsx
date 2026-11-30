@@ -19,8 +19,8 @@ export function Logo({ className }: { className?: string }) {
   return (
     <Link to="/" className={cn("flex items-center gap-2.5 select-none", className)}>
       <img src="/titan.svg" alt="" className="size-9" />
-      <span className="text-[22px] font-semibold tracking-tight">
-        Titan <span className="text-primary">TV</span>
+      <span className="titan-word text-[21px] leading-none">
+        TITAN <span className="titan-word-tv">TV</span>
       </span>
     </Link>
   );

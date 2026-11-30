@@ -194,3 +194,30 @@
 [data-device="tv"] .vod-grid {
   grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
 }
+
+/* Letra del logotipo Titan TV (Audiowide, SIL Open Font License) */
+@font-face {
+  font-family: "Titan Display";
+  src: url("./assets/fonts/audiowide.woff2") format("woff2");
+  font-display: swap;
+}
+.titan-word {
+  font-family: "Titan Display", system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  background: linear-gradient(180deg, #1b2a44, #34598a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.dark .titan-word {
+  background: linear-gradient(180deg, #ffffff, #ddebff 55%, #8fb4e6);
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter: drop-shadow(0 0 6px rgba(70, 185, 245, 0.45));
+}
+.titan-word-tv {
+  background: linear-gradient(90deg, #66f0d2, #46b9f5 50%, #7566ff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
