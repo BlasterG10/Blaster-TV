@@ -53,10 +53,10 @@ export const PlayerGuide = forwardRef<HTMLInputElement, { current: MediaItem; qu
         <div className="space-y-2 px-4 pb-2">
           {groups.length > 1 && (
             <select value={group} onChange={(e) => setGroup(e.target.value)} className="h-10 w-full rounded-xl bg-white/10 px-3 text-sm outline-none [color-scheme:dark]">
-              <option value="">Todos ({base.length})</option>
+              <option value="">Todos</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.name} ({g.count})
+                  {g.name}
                 </option>
               ))}
             </select>

@@ -42,7 +42,7 @@ function Vod({ kind }: { kind: "movie" | "series" }) {
 
   const groupOf = useMemo(() => makeGrouper(mode, catalog, sources, {}), [mode, catalog, sources]);
   const chips = useMemo(
-    () => [{ id: ALL, name: "Todo", count: all.length }, ...countGroups(all, groupOf, mode !== "category")],
+    () => [{ id: ALL, name: "Todo" }, ...countGroups(all, groupOf, mode !== "category")],
     [all, groupOf, mode],
   );
 
@@ -60,7 +60,7 @@ function Vod({ kind }: { kind: "movie" | "series" }) {
 
   return (
     <div>
-      <PageHeader title={kind === "movie" ? "Películas" : "Series"} subtitle={`${all.length.toLocaleString()} títulos`}>
+      <PageHeader title={kind === "movie" ? "Películas" : "Series"}>
         <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} className="h-10 rounded-full bg-secondary px-4 text-sm font-medium outline-none">
           <option value="default">Orden del proveedor</option>
           <option value="az">A–Z</option>

@@ -24,7 +24,7 @@ export default function FavoritesPage() {
   }
   return (
     <div className="pb-6">
-      <PageHeader title="Favoritos" subtitle={`${mine.length} guardados en esta fuente`} />
+      <PageHeader title="Favoritos" />
       {live.length > 0 && (
         <section className="px-2 md:px-4">
           <h2 className="px-2 pb-1 pt-2 text-sm font-semibold text-muted-foreground">Canales</h2>

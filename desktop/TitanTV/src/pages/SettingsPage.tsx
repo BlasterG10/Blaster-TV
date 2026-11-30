@@ -189,7 +189,7 @@ export default function SettingsPage() {
           <div className="flex items-center gap-4">
             <img src="/titan.svg" alt="" className="size-14" />
             <div className="text-sm">
-              <p className="font-semibold">Titan TV 2.0.6</p>
+              <p className="font-semibold">Titan TV 2.0.7</p>
               <p className="text-muted-foreground">
                 {isTauri() ? (isAndroid() ? "Android" : "Escritorio") : "Navegador (modo desarrollo)"} · Basado en MagisTV · Interfaz inspirada en TeleDrive (GPL-3.0)
               </p>

@@ -142,7 +142,6 @@ export function Chips({ items, value, onChange }: { items: Array<{ id: string; n
           )}
         >
           {c.name}
-          {c.count != null && <span className="ml-1.5 text-xs opacity-60">{c.count}</span>}
         </button>
       ))}
     </div>

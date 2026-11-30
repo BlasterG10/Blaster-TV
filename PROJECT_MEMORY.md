@@ -64,3 +64,12 @@
 - Publicación 2.0.6 completada: compilación local Windows x64 y APK universal release correctas; GitHub Actions concluyó con éxito en Windows, Android/Fire TV y creación de Release `titan-tv-v2.0.6`.
 - SHA-256 local: instalador Windows `04DC6A2CF4CD1121385D3419F115B45B682DD6ECC6D2AD8910691DFB05A82DC4`; APK universal `88B4CFC6D2D2602268BA8EDD52D00F5982A28E6F2045C13954505F05F5AD1925`.
 - El instalador mantiene `com.titantv.app` y la clave Zustand `titan-tv` para permitir actualizar sin perder cuentas Xtream. No se probó el mando en televisor físico ni se comparó rendimiento/RAM en hardware real.
+
+## 17. Titan TV 2.0.7 — 2026-11-29
+
+- Quitados los totales visibles de canales/películas/series de cabeceras, botones de categoría, chips, selectores y guía del reproductor.
+- Orden de categorías: países juntos por nombre alfabético; marcadores de estrellas/favoritos; grupos 24/7; demás categorías alfabéticas; adultos y etiquetas de X roja al final.
+- Actualización compatible, se conserva `com.titantv.app`, Zustand `titan-tv` y las cuentas Xtream existentes.
+- URL de destino estable para el código de Downloader: `https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk`. Falta asociarla al código corto del usuario, que debe compartirlo.
+- APK universal release y Windows x64 compilados localmente; APK versión Android `2000007` / `2.0.7`. SHA-256: APK `EFB0BAFECF66145911EA9539B2C9ED7597E6377392796B6DC9D6CF331FA0F6BA`; Windows `9EC82C3ACA3EF4F898F3ACC627B2E3DF5FC135DC224736ABC740C000EE65CA57`.
+- Pendiente de publicación en el tag/release 2.0.7 y verificar Actions.

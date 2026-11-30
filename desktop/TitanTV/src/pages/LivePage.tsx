@@ -63,7 +63,7 @@ function Live() {
     return <EmptyState icon={Tv} title="Esta fuente no tiene canales en vivo" />;
   }
 
-  const catBtn = (id: string, name: string, count?: number) => (
+  const catBtn = (id: string, name: string) => (
     <button
       key={id}
       data-nav-active={cat === id}
@@ -74,38 +74,37 @@ function Live() {
       )}
     >
       <span className="flex-1 truncate">{name}</span>
-      {count != null && <span className="text-xs opacity-60">{count}</span>}
     </button>
   );
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <PageHeader title="TV en vivo" subtitle={`${catalog.live.length.toLocaleString()} canales`}>
+      <PageHeader title="TV en vivo">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           {epg.status === "loading" && (
             <>
               <Loader2 className="size-3.5 animate-spin" /> Cargando guía…
             </>
           )}
-          {epg.status === "ready" && epg.index && `Guía: ${epg.index.size.toLocaleString()} canales`}
+          {epg.status === "ready" && epg.index && "Guía disponible"}
           {epg.status === "error" && "Guía no disponible"}
         </div>
       </PageHeader>
       <div className="flex min-h-0 flex-1 gap-2 px-2 md:px-4">
         {/* Grupos: columna en escritorio/TV, selector en móvil */}
         <div data-nav-group="live-cats" className="hidden w-64 shrink-0 space-y-0.5 overflow-y-auto pb-4 lg:block tv:block tv:w-52">
-          {catBtn(ALL, "Todos", catalog.live.length)}
-          {catBtn(FAV, "Favoritos", catalog.live.filter((c) => favKeys.has(c.key)).length)}
-          {groups.map((g) => catBtn(g.id, g.name, g.count))}
+          {catBtn(ALL, "Todos")}
+          {catBtn(FAV, "Favoritos")}
+          {groups.map((g) => catBtn(g.id, g.name))}
         </div>
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex gap-2 px-2 pb-2">
             <select value={cat} onChange={(e) => setCat(e.target.value)} className="h-11 min-w-0 flex-1 rounded-xl bg-secondary px-3 text-sm font-medium outline-none lg:hidden tv:hidden">
-              <option value={ALL}>Todos ({catalog.live.length})</option>
+              <option value={ALL}>Todos</option>
               <option value={FAV}>Favoritos</option>
               {groups.map((g) => (
                 <option key={g.id} value={g.id}>
-                  {g.name} ({g.count})
+                  {g.name}
                 </option>
               ))}
             </select>

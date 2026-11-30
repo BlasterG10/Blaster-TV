@@ -56,6 +56,9 @@ Opción B — sin instalar nada: sube la carpeta a tu repositorio de GitHub y en
 
 El APK es de depuración (firmado con la clave de debug), listo para instalar por archivo, `adb install` o Downloader. Para publicar en una tienda hace falta firmarlo con tu propia clave.
 
+Para que un código de Downloader siempre descargue la APK más reciente, apunta su destino a:
+`https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk`
+
 ## Desarrollo
 
 ```bash
