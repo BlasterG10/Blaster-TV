@@ -85,3 +85,13 @@
 - Verificación: `npm run build` (tsc + vite) correcto en local; no se compiló NSIS/APK en esta sesión ni se probó en hardware real, así que no afirmar mejoras medidas.
 - Se conserva `com.titantv.app` y la clave Zustand `titan-tv` para actualizar sin perder cuentas, favoritos e historial.
 - Publicación: commit en la rama Titan TV y etiqueta `titan-tv-v2.0.8` para que GitHub Actions genere Windows/APK y el Release.
+
+## 19. Titan TV 2.0.9 – corregida la instalación en Fire TV (firma estable) – 2026-11-30
+
+- Problema reportado: el APK de 2.0.8 no se instalaba en el Fire TV del usuario.
+- Causa raíz: cada compilación de CI firmaba el APK con la clave de depuración generada en ese runner. Las firmas diferían entre versiones (2.0.6 `5c695e…`, 2.0.7 `e5884c…`, 2.0.8 `02cca1…`) y Android rechaza instalar/actualizar si la firma no coincide. No era ABI (el APK ya incluía arm64-v8a y armeabi-v7a) ni `minSdk` (24 en todas).
+- Corrección: keystore de distribución estable `desktop/TitanTV/android/titan-release.jks` (alias `titan`, RSA 2048, 10 000 días, CN=Titan TV). `scripts/patch-android.cjs` ahora crea la configuración `signingConfigs.create("titan")` y la usa en `release`, con firma v1 + v2. Las credenciales se pueden sobrescribir con `TITAN_ANDROID_STORE_PASSWORD`, `TITAN_ANDROID_KEY_ALIAS` y `TITAN_ANDROID_KEY_PASSWORD`.
+- La clave se versiona en el repo porque la app se distribuye por sideload/Releases, no por Play Store; permite que todas las versiones compartan firma y se actualicen sin desinstalar. Si se publica en una tienda, usar otra clave fuera del repo.
+- Verificación local: `npx tauri android build --apk --target aarch64` correcto; `apksigner` confirma firma `CN=Titan TV`, SHA-256 `cbde587482590bef8c4776a75590e88e587e317e3e48ebaf4c3c84cdd08a2eec`.
+- Transición: quien tenga 2.0.8 o anterior debe desinstalarla una vez; desde 2.0.9 las actualizaciones se instalan directamente.
+- Versión 2.0.9 en `package.json`, `tauri.conf.json`, `Cargo.toml` y `Cargo.lock`; notas en `releases/2.0.9.md` y `RELEASE_NOTES.md`. Se publica con la etiqueta `titan-tv-v2.0.9` y se retira el Release antiguo 2.0.8.

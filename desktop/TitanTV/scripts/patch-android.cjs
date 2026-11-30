@@ -34,18 +34,37 @@ if (!x.includes("LEANBACK_LAUNCHER")) {
 fs.writeFileSync(manifest, x);
 console.log("AndroidManifest.xml ajustado para Titan TV (HTTP, Fire TV / Android TV).");
 
-// Compilación "release" (optimizada: ~15–20 MB en vez de 300 MB y el proxy en Rust mucho más
-// rápido) firmada con la clave de este PC, para poder instalarla y actualizarla directamente.
+// Firma de distribución estable: TODAS las versiones se firman con la misma clave
+// (android/titan-release.jks). Si cada compilación usara la clave de depuración del
+// servidor de CI, Android rechazaría instalar una versión encima de otra por conflicto
+// de firma ("App not installed"). Las credenciales se pueden sobrescribir con variables
+// de entorno, pero por defecto usan la del repositorio para que CI y equipo local coincidan.
 const gradle = path.join(__dirname, "..", "src-tauri", "gen", "android", "app", "build.gradle.kts");
 if (fs.existsSync(gradle)) {
   let g = fs.readFileSync(gradle, "utf8");
   if (!g.includes("titan-release-signing")) {
+    const keystore = path.join(__dirname, "..", "android", "titan-release.jks").replace(/\\/g, "/");
+    g = g.replace(
+      /buildTypes\s*\{/,
+      `signingConfigs {
+        // titan-release-signing
+        create("titan") {
+            storeFile = file("${keystore}")
+            storePassword = System.getenv("TITAN_ANDROID_STORE_PASSWORD") ?: "titan-tv-2026"
+            keyAlias = System.getenv("TITAN_ANDROID_KEY_ALIAS") ?: "titan"
+            keyPassword = System.getenv("TITAN_ANDROID_KEY_PASSWORD") ?: "titan-tv-2026"
+            enableV1Signing = true
+            enableV2Signing = true
+        }
+    }
+    buildTypes {`,
+    );
     g = g.replace(
       /getByName\("release"\)\s*\{/,
-      'getByName("release") {\n            // titan-release-signing\n            signingConfig = signingConfigs.getByName("debug")\n            manifestPlaceholders["usesCleartextTraffic"] = "true"',
+      'getByName("release") {\n            signingConfig = signingConfigs.getByName("titan")\n            manifestPlaceholders["usesCleartextTraffic"] = "true"',
     );
     fs.writeFileSync(gradle, g);
-    console.log("build.gradle.kts: compilación release firmada y con HTTP permitido.");
+    console.log("build.gradle.kts: compilación release firmada con la clave estable de Titan TV y con HTTP permitido.");
   }
 }
 

@@ -46,7 +46,7 @@ No se trajeron (a propósito, para que el proyecto esté limpio): las listas pú
 Requisitos una sola vez: [Node.js LTS](https://nodejs.org) y [Rust](https://rustup.rs) (con "Desktop development with C++" de Visual Studio Build Tools, que el instalador de Rust ofrece).
 
 - **Doble clic en `INICIAR-TITAN-TV.bat`** → instala dependencias y abre la app en modo desarrollo.
-- **`CREAR-INSTALADOR-WINDOWS.bat`** → genera `Titan TV_2.0.8_x64-setup.exe` en `src-tauri\target\release\bundle\nsis\`.
+- **`CREAR-INSTALADOR-WINDOWS.bat`** → genera `Titan TV_2.0.9_x64-setup.exe` en `src-tauri\target\release\bundle\nsis\`.
 
 ## Probar en Android / Fire TV
 
@@ -54,7 +54,7 @@ Opción A — en tu PC con Android Studio (SDK + NDK "Side by side" instalados):
 
 Opción B — sin instalar nada: sube la carpeta a tu repositorio de GitHub y en la pestaña **Actions → Compilar Titan TV → Run workflow**. Al terminar descargas `TitanTV-Windows` (instalador .exe) y `TitanTV-Android` (APK).
 
-El APK es de depuración (firmado con la clave de debug), listo para instalar por archivo, `adb install` o Downloader. Para publicar en una tienda hace falta firmarlo con tu propia clave.
+El APK se firma con una clave de distribución estable (`android/titan-release.jks`), así que cada versión se instala encima de la anterior sin conflicto de firma, listo para archivo, `adb install` o Downloader. Si vienes de una versión antigua firmada con otra clave (2.0.8 o anterior), desinstala esa versión una sola vez; a partir de aquí las actualizaciones se instalan directamente. Para publicar en una tienda usa tu propia clave.
 
 Para que un código de Downloader siempre descargue la APK más reciente, apunta su destino a:
 `https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk`

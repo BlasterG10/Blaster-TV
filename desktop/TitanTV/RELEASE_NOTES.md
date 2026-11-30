@@ -1,9 +1,8 @@
-# Titan TV 2.0.8
+# Titan TV 2.0.9
 
-- Reproducción más fluida en Windows y Android/Fire TV: búfer HLS mayor, ajuste de calidad rápido al subir y lento al bajar, y recuperación automática de huecos sin pausar la imagen.
-- mpegts.js persigue la latencia del directo acelerando 1.15× (sin saltos) y el VOD en TS usa peticiones por rango para saltar y reanudar.
-- La interfaz deja de redibujarse varias veces por segundo con la barra oculta y el listener del mando/teclado se registra una sola vez: menos tirones en Fire TV / Android.
-- Migra el estado persistido sin descartar cuentas Xtream, contraseñas, favoritos, historial, grupos ni ajustes.
-- Conserva el identificador de aplicación de Tauri y la clave de almacenamiento para actualizar una instalación existente.
+- Corregido el fallo de instalación en Fire TV / Android TV: todas las versiones se firman con una clave de distribución estable (`android/titan-release.jks`), en lugar de una clave de depuración distinta por compilación (que hacía que Android rechazara actualizar por conflicto de firma).
+- APK universal arm64-v8a + armeabi-v7a, firmado v1 + v2.
+- Si vienes de 2.0.8 o anterior, desinstala esa versión una sola vez; las siguientes actualizaciones se instalan directamente.
+- Se mantienen las mejoras de reproducción fluida de 2.0.8 y se conserva `com.titantv.app` y los datos existentes.
 
-Instalador Windows: `releases/TitanTV-2.0.8-Windows-x64-setup.exe`.
+Instalador Windows: `releases/TitanTV-2.0.9-Windows-x64-setup.exe`.
