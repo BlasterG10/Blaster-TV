@@ -159,6 +159,13 @@ export function Player() {
 // del grupo para cambiar de canal con ↑/↓ y, al volver, guarda el historial.
 interface TitanNativeApi {
   play(json: string): boolean;
+  epg?(index: number, json: string): void;
+}
+type NativeProg = { t: string; s: number; e: number } | null;
+const toNative = (p?: EpgProgram): NativeProg => (p ? { t: p.title, s: p.start, e: p.end } : null);
+function epgFromIndex(q: MediaItem): EpgProgram[] | undefined {
+  if (q.type !== "live" || !q.epgId) return undefined;
+  return useEpg.getState().index?.get(q.epgId.toLowerCase());
 }
 function nativePlayer(): TitanNativeApi | null {
   const n = (window as unknown as { TitanNative?: TitanNativeApi }).TitanNative;
@@ -183,11 +190,46 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
     const payload = {
       index: idx,
       start: item.type === "live" ? 0 : Math.round(resume * 1000),
-      items: list.map((q) => ({ t: q.title, u: q.url, ua: q.ua ?? "", ref: q.referer ?? "", live: q.type === "live", g: q.group ?? "" })),
+      items: list.map((q) => {
+        const nn = nowNext(epgFromIndex(q));
+        return {
+          t: q.title,
+          u: q.url,
+          ua: q.ua ?? "",
+          ref: q.referer ?? "",
+          live: q.type === "live",
+          g: q.group ?? "",
+          ...(nn.now || nn.next ? { epg: { now: toNative(nn.now), next: toNative(nn.next) } } : {}),
+        };
+      }),
+    };
+    // El reproductor nativo pide la guía (actual / siguiente) del canal que muestra.
+    const ew = window as unknown as { __titanEpg?: (i: number) => void };
+    ew.__titanEpg = async (i: number) => {
+      const q = list[i];
+      if (!q || q.type !== "live") return;
+      let progs = epgFromIndex(q);
+      if (!progs?.length) {
+        const src = useApp.getState().sources.find((x) => x.id === q.sourceId);
+        if (src?.kind === "xtream" && q.rawId) {
+          try {
+            progs = await xtreamShortEpg(src as XtreamSource, q.rawId);
+          } catch {
+            progs = undefined;
+          }
+        }
+      }
+      const nn = nowNext(progs);
+      try {
+        nativePlayer()?.epg?.(i, JSON.stringify({ now: toNative(nn.now), next: toNative(nn.next) }));
+      } catch {
+        /* reproductor cerrado */
+      }
     };
     const w = window as unknown as { __titanNativeClosed?: (i: number, pos: number, dur: number) => void };
     w.__titanNativeClosed = (i, pos, dur) => {
       w.__titanNativeClosed = undefined;
+      ew.__titanEpg = undefined;
       const st = useApp.getState();
       const last = list[i] ?? item;
       if (last.type === "live") st.recordHistory(last);

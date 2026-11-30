@@ -46,7 +46,7 @@ No se trajeron (a propósito, para que el proyecto esté limpio): las listas pú
 Requisitos una sola vez: [Node.js LTS](https://nodejs.org) y [Rust](https://rustup.rs) (con "Desktop development with C++" de Visual Studio Build Tools, que el instalador de Rust ofrece).
 
 - **Doble clic en `INICIAR-TITAN-TV.bat`** → instala dependencias y abre la app en modo desarrollo.
-- **`CREAR-INSTALADOR-WINDOWS.bat`** → genera `Titan TV_2.0.12_x64-setup.exe` en `src-tauri\target\release\bundle\nsis\`.
+- **`CREAR-INSTALADOR-WINDOWS.bat`** → genera `Titan TV_2.0.13_x64-setup.exe` en `src-tauri\target\release\bundle\nsis\`.
 
 ## Probar en Android / Fire TV
 

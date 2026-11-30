@@ -18,6 +18,13 @@ class TitanNativeBridge(activity: Activity, webView: WebView) {
     @JavascriptInterface
     fun version(): Int = 1
 
+    // La app web devuelve la guía (programa actual y siguiente) de un canal.
+    @Keep
+    @JavascriptInterface
+    fun epg(index: Int, json: String) {
+        TitanPlayerActivity.instance?.get()?.onEpg(index, json)
+    }
+
     @Keep
     @JavascriptInterface
     fun play(json: String): Boolean {
