@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Play, Star, X } from "lucide-react";
 import { captureFocus } from "@/lib/spatialNav";
 import { useApp } from "@/stores/app";
-import { omdbMovie, tvmazeShow, type Meta } from "@/lib/metadata";
-import { xtreamEpisodes } from "@/lib/xtream";
+import { cleanMetaText, omdbMovie, tvmazeShow, type Meta } from "@/lib/metadata";
+import { xtreamEpisodes, xtreamVodInfo } from "@/lib/xtream";
 import { jellyfinEpisodes } from "@/lib/jellyfin";
 import type { JellyfinSource, MediaItem, XtreamSource } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ export function DetailSheet({ item, onClose }: { item: MediaItem; onClose: () =>
   const history = useApp((s) => s.history);
 
   const [meta, setMeta] = useState<Meta | null>(null);
+  const [metaLoading, setMetaLoading] = useState(false);
   const [episodes, setEpisodes] = useState<MediaItem[] | null>(null);
   const [epError, setEpError] = useState<string | null>(null);
   const [season, setSeason] = useState<number | null>(null);
@@ -28,11 +29,33 @@ export function DetailSheet({ item, onClose }: { item: MediaItem; onClose: () =>
 
   useEffect(() => {
     let alive = true;
-    (isSeries ? tvmazeShow(item.title) : omdbMovie(item.title, omdbKey)).then((m) => alive && setMeta(m));
+    setMeta(null);
+    setMetaLoading(true);
+    let pending = 0;
+    const load = (request: Promise<Meta | null>, providerFirst = false) => {
+      pending++;
+      request.then((result) => {
+        if (!alive || !result) return;
+        setMeta((current) => {
+          const preferred = providerFirst ? result : current ?? result;
+          const fallback = preferred === result ? current : result;
+          return { ...fallback, ...preferred, plot: preferred.plot || fallback?.plot };
+        });
+      }).finally(() => {
+        if (alive && --pending === 0) setMetaLoading(false);
+      });
+    };
+    if (isSeries) {
+      load(tvmazeShow(item.title));
+    } else {
+      if (source?.kind === "xtream") load(xtreamVodInfo(source as XtreamSource, item).catch(() => null), true);
+      load(omdbMovie(item.title, omdbKey));
+    }
+    if (pending === 0) setMetaLoading(false);
     return () => {
       alive = false;
     };
-  }, [isSeries, item.title, omdbKey]);
+  }, [isSeries, item, omdbKey, source]);
 
   useEffect(() => {
     if (!isSeries || !source) return;
@@ -85,7 +108,7 @@ export function DetailSheet({ item, onClose }: { item: MediaItem; onClose: () =>
   const lastEp = isSeries ? history.find((h) => h.item.seriesKey === item.key) : undefined;
 
   const poster = item.poster || meta?.poster;
-  const plot = item.plot || meta?.plot;
+  const plot = cleanMetaText(meta?.plot || item.plot);
   const year = item.year || meta?.year;
   const rating = item.rating && Number(item.rating) > 0 ? item.rating : meta?.rating;
 
@@ -122,6 +145,7 @@ export function DetailSheet({ item, onClose }: { item: MediaItem; onClose: () =>
                 </div>
               </div>
               {plot && <p className="text-sm leading-relaxed text-muted-foreground">{plot}</p>}
+              {!plot && metaLoading && <p className="text-sm text-muted-foreground">Cargando sinopsis…</p>}
               {meta?.cast && meta.cast !== "N/A" && <p className="text-xs text-muted-foreground"><span className="font-semibold text-foreground">Reparto:</span> {meta.cast}</p>}
 
               <div className="flex flex-wrap gap-2">
@@ -185,7 +209,7 @@ export function DetailSheet({ item, onClose }: { item: MediaItem; onClose: () =>
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-semibold text-primary">Episodio {ep.episode}</p>
                         <p className="truncate text-sm font-medium">{ep.title}</p>
-                        {ep.plot && <p className="line-clamp-2 text-xs text-muted-foreground">{ep.plot}</p>}
+                        {cleanMetaText(ep.plot) && <p className="line-clamp-2 text-xs text-muted-foreground">{cleanMetaText(ep.plot)}</p>}
                       </div>
                       <Play className="mr-2 size-5 shrink-0 text-muted-foreground" />
                     </button>

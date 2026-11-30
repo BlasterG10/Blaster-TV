@@ -1,4 +1,5 @@
 import { getJson } from "./net";
+import { cleanMetaText, type Meta } from "./metadata";
 import type { Catalog, Category, EpgProgram, MediaItem, XtreamSource } from "./types";
 import { resolveCountry, UNKNOWN_COUNTRY } from "./classify";
 
@@ -130,6 +131,7 @@ export async function xtreamCatalog(s: XtreamSource): Promise<Catalog> {
     group: groupFor("movie", m, m.name),
     rating: m.rating ? String(m.rating) : undefined,
     year: m.year,
+    plot: m.plot,
     rawId: String(m.stream_id),
     ext: m.container_extension || "mp4",
     url: `${base}/movie/${creds}/${m.stream_id}.${m.container_extension || "mp4"}`,
@@ -186,6 +188,40 @@ export async function xtreamEpisodes(s: XtreamSource, series: MediaItem): Promis
     }
   }
   return out.sort((a, b) => (a.season! - b.season!) || (a.episode! - b.episode!));
+}
+
+/** Obtiene la ficha directamente del proveedor Xtream, sin requerir una clave OMDb. */
+export async function xtreamVodInfo(s: XtreamSource, item: MediaItem): Promise<Meta | null> {
+  if (!item.rawId) return null;
+  const r = await getJson<{ info?: Record<string, unknown>; movie_data?: Record<string, unknown> }>(
+    api(s, { action: "get_vod_info", vod_id: item.rawId }),
+    { signal: AbortSignal.timeout(7000) },
+  );
+  const info = r.info ?? {};
+  const movie = r.movie_data ?? {};
+  const str = (...values: unknown[]) => {
+    for (const value of values) {
+      if (typeof value === "string") {
+        const clean = cleanMetaText(value);
+        if (clean) return clean;
+      }
+    }
+    return undefined;
+  };
+  const directRating = Number(info.rating);
+  const rating = directRating > 0 ? directRating : Number(info.rating_5based) > 0 ? Number(info.rating_5based) * 2 : 0;
+  const released = str(info.releasedate, info.releaseDate, movie.year);
+  return {
+    title: str(movie.name, item.title),
+    year: str(info.year, released?.slice(0, 4), movie.year),
+    plot: str(info.plot, info.description, movie.plot),
+    poster: str(info.movie_image, movie.stream_icon, item.poster),
+    rating: rating != null && Number(rating) > 0 ? String(rating) : undefined,
+    genre: str(info.genre),
+    runtime: str(info.duration),
+    cast: str(info.cast),
+    source: "Xtream",
+  };
 }
 
 function b64(s?: string): string {

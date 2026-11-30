@@ -1,11 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#7cacf8"/><stop offset="1" stop-color="#0b57d0"/>
+    <linearGradient id="aurora" x1="74" y1="70" x2="438" y2="442" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#66F0D2"/>
+      <stop offset=".48" stop-color="#46B9F5"/>
+      <stop offset="1" stop-color="#7566FF"/>
     </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="matrix(0 286 -286 0 256 86)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#215C88" stop-opacity=".48"/>
+      <stop offset="1" stop-color="#09101B" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="90" y="105" width="332" height="320" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
   </defs>
-  <rect width="512" height="512" rx="112" fill="#05070c"/>
-  <rect x="72" y="120" width="368" height="248" rx="40" fill="none" stroke="url(#g)" stroke-width="28"/>
-  <path d="M176 196h160v36h-62v108h-36V232h-62z" fill="url(#g)"/>
-  <path d="M196 400h120" stroke="url(#g)" stroke-width="28" stroke-linecap="round"/>
+  <rect width="512" height="512" rx="116" fill="#080E18"/>
+  <rect width="512" height="512" rx="116" fill="url(#glow)"/>
+  <path d="M171 93 256 50l85 43" stroke="url(#aurora)" stroke-linecap="round" stroke-linejoin="round" stroke-width="13" opacity=".9"/>
+  <rect x="105" y="132" width="302" height="237" rx="52" fill="#0D1725" stroke="url(#aurora)" stroke-width="13"/>
+  <rect x="122" y="149" width="268" height="203" rx="38" fill="#0A111C"/>
+  <path d="M122 218h93" stroke="url(#aurora)" stroke-linecap="round" stroke-width="25"/>
+  <path d="M168 218v86" stroke="url(#aurora)" stroke-linecap="round" stroke-width="25"/>
+  <path d="m242 196 92 54-92 54V196Z" fill="url(#aurora)"/>
+  <path d="M197 405h118" stroke="url(#aurora)" stroke-linecap="round" stroke-width="15"/>
+  <path d="M225 381v24m62-24v24" stroke="url(#aurora)" stroke-linecap="round" stroke-width="13"/>
 </svg>

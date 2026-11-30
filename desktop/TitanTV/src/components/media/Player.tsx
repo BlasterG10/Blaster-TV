@@ -279,7 +279,7 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
 
     // Si el motor no arranca a tiempo, se pasa al siguiente en vez de esperar al error
     // (que puede tardar 20–60 s). El último motor tiene todo el tiempo que necesite.
-    if (!isLast) later(engine === "ts-alt" ? 6000 : isLive ? 10000 : 15000, () => !started && tryNext("tardó demasiado en arrancar"));
+    if (!isLast) later(engine === "ts-alt" ? 3500 : isLive ? 7000 : 15000, () => !started && tryNext("tardó demasiado en arrancar"));
     // El último motor tampoco espera para siempre: sin imagen en 25 s (directo) o 45 s (VOD) se avisa.
     else later(isLive ? 25000 : 45000, () => !started && tryNext("tardó demasiado en arrancar"));
 

@@ -33,3 +33,13 @@
 - Las cuentas Xtream se guardan en el almacenamiento de usuario y las actualizaciones NSIS usan la misma identidad. Las copias entre dispositivos se hacen desde Ajustes → Cuentas y copia de seguridad. No incluir credenciales, IPs locales ni archivos de usuario en el repo o instaladores.
 - Versión preparada: Titan TV 2.0.3; instalador Windows en `desktop/TitanTV/releases/TitanTV-2.0.3-Windows-x64-setup.exe` y artefacto entregado en la carpeta `outputs` del chat.
 - Verificación de 2.0.3: `npx tsc --noEmit --incremental false` y compilación NSIS x64 completadas. No se probó en Fire TV ni se midió RAM en hardware real.
+
+## 14. Titan TV 2.0.4 — 2026-11-29
+
+- Mejora de inicio de TV en vivo: acorta a 3.5 s el primer intento con MPEG-TS alternativo antes de cambiar de motor, sin abrir motores simultáneos ni aumentar los búferes/RAM.
+- Fichas Xtream VOD: extraer `plot` al catalogar y consultar `get_vod_info` con espera máxima de 7 s; OMDb complementa los campos. Mostrar sinopsis disponible inmediatamente y permitir que Xtream u OMDb la completen después.
+- Rediseño del logo vectorial y regeneración de los iconos de escritorio y Android/Fire TV.
+- Mantener siempre `com.titantv.app` y Zustand `titan-tv`, y proteger las credenciales en migraciones y actualizaciones.
+- Revisión de OpenCode completada en solo lectura. Se aplicó su observación de rechazar "N/A", limpiar sinopsis HTML y fijar límites de 7 s a OMDb/TVmaze/Xtream; también se revisaron observaciones de RAM y listeners sin modificar motores concurrentes ni aumentar búferes.
+- Claude CLI no está disponible en PATH en esta sesión; se revisó su historial de contribuciones previas al Blaster TV (optimización de carga, guías y catálogo), conservando esos cambios.
+- Pendiente: terminar y publicar instalador 2.0.4; validar APK en GitHub Actions. No afirmar rendimiento comparativo sin mediciones equivalentes en hardware y servidor real.
