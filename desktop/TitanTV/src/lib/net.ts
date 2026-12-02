@@ -75,7 +75,7 @@ export async function httpFetch(url: string, init?: RequestInit & { opts?: Strea
   }
 }
 
-export async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
+export async function getJson<T>(url: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
   const r = await httpFetch(url, init);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return (await r.json()) as T;

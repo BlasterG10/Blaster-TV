@@ -2,13 +2,26 @@
 const DB = "titan-tv";
 const STORE = "kv";
 
+// La conexión se abre una sola vez y se reutiliza (antes se abría una nueva en cada lectura/escritura).
+let dbPromise: Promise<IDBDatabase> | null = null;
+
 function open(): Promise<IDBDatabase> {
-  return new Promise((res, rej) => {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise<IDBDatabase>((res, rej) => {
     const r = indexedDB.open(DB, 1);
     r.onupgradeneeded = () => r.result.createObjectStore(STORE);
-    r.onsuccess = () => res(r.result);
+    r.onsuccess = () => {
+      const db = r.result;
+      // Si el navegador cierra o actualiza la base, la próxima llamada vuelve a abrirla.
+      db.onclose = () => { dbPromise = null; };
+      db.onversionchange = () => { db.close(); dbPromise = null; };
+      res(db);
+    };
     r.onerror = () => rej(r.error);
   });
+  // Un fallo al abrir no se queda guardado: se reintenta en la siguiente llamada.
+  dbPromise.catch(() => { dbPromise = null; });
+  return dbPromise;
 }
 
 export async function idbGet<T>(key: string): Promise<T | undefined> {

@@ -466,7 +466,9 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
 
     if (engine === "hls") {
       if (Hls.isSupported()) {
-        const hls = new Hls(HLS_CONFIG);
+        // Directo: empieza en la calidad más baja (como el reproductor nativo de Android) para que salga
+        // la imagen antes; el ABR sube solo a la mejor que aguante la conexión. VOD conserva el auto.
+        const hls = new Hls(isLive ? { ...HLS_CONFIG, startLevel: 0 } : HLS_CONFIG);
         hlsRef.current = hls;
         let mediaRecoveries = 0;
         hls.on(Hls.Events.MANIFEST_PARSED, onReady);
