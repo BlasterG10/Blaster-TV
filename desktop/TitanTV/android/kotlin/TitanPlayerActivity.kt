@@ -77,7 +77,7 @@ class TitanPlayerActivity : Activity() {
 
     private data class Alt(val title: String, val url: String)
     private data class Entry(val title: String, val url: String, val ua: String?, val ref: String?, val live: Boolean, val group: String?, val alts: List<Alt>)
-    private data class Cand(val url: String, val label: String)
+    private data class Cand(val url: String, val label: String, val ua: String? = null)
     private class Prog(val title: String, val start: Long, val end: Long)
     private class Epg(val now: Prog?, val next: Prog?)
 
@@ -105,6 +105,9 @@ class TitanPlayerActivity : Activity() {
     private var candidates: List<Cand> = emptyList()
     private var attempt = 0
     private var retried = false
+    // 2.0.16: un rechazo HTTP por límite de conexiones se reintenta una vez tras esperar,
+    // porque el servidor tarda 1–3 s en soltar la conexión del canal o película anterior.
+    private var limitWaited = false
     private var reported = false
     private var loadStart = 0L
     private var attemptStart = 0L
@@ -125,6 +128,7 @@ class TitanPlayerActivity : Activity() {
     private var lastStep = 1
     private var lastZap = 0L
     private val PRE_AGE = 20_000L
+    private val ALT_UA = "okhttp/4.12.0"
     private val PRE_LINGER = 180_000L
     private val preTick = object : Runnable {
         override fun run() {
@@ -516,11 +520,11 @@ class TitanPlayerActivity : Activity() {
         }
     }
 
-    private fun source(url: String, e: Entry): MediaSource {
+    private fun source(url: String, e: Entry, uaOverride: String? = null): MediaSource {
         val headers = HashMap<String, String>()
         e.ref?.let { headers["Referer"] = it }
         val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(e.ua ?: "VLC/3.0.20 LibVLC/3.0.20")
+            .setUserAgent(uaOverride ?: e.ua ?: "VLC/3.0.20 LibVLC/3.0.20")
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(if (e.live) 4_000 else 8_000)
             .setReadTimeoutMs(if (e.live) 8_000 else 15_000)
@@ -553,7 +557,7 @@ class TitanPlayerActivity : Activity() {
     // funciona en ese servidor (.ts o .m3u8); y al final el mismo canal en otra calidad o
     // categoría (p. ej. "ESPN HD" ↔ "ESPN FHD" ↔ "ESPN SD").
     private fun candidatesFor(e: Entry): List<Cand> {
-        if (!e.live) return listOf(Cand(e.url, fmtOf(e.url)))
+        if (!e.live) return vodCandidatesFor(e)
         val out = LinkedHashMap<String, Cand>()
         fun variants(url: String): List<String> {
             val path = url.substringBefore('?')
@@ -572,6 +576,29 @@ class TitanPlayerActivity : Activity() {
             if (!out.containsKey(v)) out[v] = Cand(v, "alterno: " + a.title)
         }
         return out.values.take(6)
+    }
+
+    // Películas y series: antes había un solo enlace, así que un rechazo del servidor
+    // (ERROR_CODE_IO_BAD_HTTP_STATUS) terminaba en error. Ahora se prueba también:
+    //  • el mismo enlace con la identificación de IPTV Smarters (algunos paneles Xtream
+    //    rechazan a VLC con 403 en películas),
+    //  • en Xtream, la otra extensión (.mp4 ↔ .mkv), por si container_extension viene mal (404).
+    private fun vodCandidatesFor(e: Entry): List<Cand> {
+        val out = LinkedHashMap<String, Cand>()
+        fun add(c: Cand) { val k = c.url + "|" + (c.ua ?: ""); if (!out.containsKey(k)) out[k] = c }
+        prefs.getString("vua:" + host(e.url), null)?.let { add(Cand(e.url, "directo", it)) }
+        add(Cand(e.url, fmtOf(e.url)))
+        add(Cand(e.url, "otra identificación", ALT_UA))
+        val path = e.url.substringBefore('?')
+        val xt = Regex("/(movie|series)/[^/]+/[^/]+/[^/]+\\.([A-Za-z0-9]{2,4})$", RegexOption.IGNORE_CASE).find(path)
+        if (xt != null) {
+            val ext = xt.groupValues[2].lowercase()
+            for (alt in listOf("mp4", "mkv", "avi").filter { it != ext }.take(2)) {
+                val u = path.substring(0, path.length - ext.length) + alt + e.url.removePrefix(path)
+                add(Cand(u, "." + alt))
+            }
+        }
+        return out.values.take(5)
     }
 
     // Tiempo que se le da a un enlace antes de pasar al siguiente. Si el canal ya se midió
@@ -593,6 +620,7 @@ class TitanPlayerActivity : Activity() {
         candidates = candidatesFor(e)
         attempt = 0
         retried = false
+        limitWaited = false
         lastReason = ""
         loadStart = System.currentTimeMillis()
         if (e.live) showBar() else bar.visibility = View.GONE
@@ -609,7 +637,7 @@ class TitanPlayerActivity : Activity() {
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setForceLowestBitrate(e.live).build()
         p.volume = 1f
         fromPreload = false
-        p.setMediaSource(source(candidates[attempt].url, e))
+        p.setMediaSource(source(candidates[attempt].url, e, candidates[attempt].ua))
         if (positionMs > 0 && !e.live) p.seekTo(positionMs)
         p.playWhenReady = true
         p.prepare()
@@ -625,7 +653,16 @@ class TitanPlayerActivity : Activity() {
         ready = true
         ui.removeCallbacks(watchdog)
         val e = cur()
-        if (!e.live) return
+        limitWaited = false
+        if (!e.live) {
+            val c = candidates.getOrNull(attempt)
+            if (c != null) {
+                val ed = prefs.edit()
+                if (c.ua != null) ed.putString("vua:" + host(e.url), c.ua) else if (attempt == 0) ed.remove("vua:" + host(e.url))
+                ed.apply()
+            }
+            return
+        }
         val mp = player
         ui.postDelayed({ if (ready && mp != null && mp === player) mp.trackSelectionParameters = mp.trackSelectionParameters.buildUpon().setForceLowestBitrate(false).build() }, 1_200)
         // Con el canal ya en pantalla se precargan el anterior y el siguiente.
@@ -692,6 +729,18 @@ class TitanPlayerActivity : Activity() {
             return
         }
         lastReason = reasonFor(err)
+        // Rechazo por conexiones (401/403/429/458/509) justo al abrir: la cuenta todavía
+        // cuenta la conexión del canal o película anterior. Se suelta todo, se espera 2,5 s
+        // y se reintenta el mismo enlace una sola vez antes de pasar al siguiente.
+        if (!limitWaited && !ready && isLimitError(err)) {
+            limitWaited = true
+            clearPreloads()
+            p.stop()
+            status.text = "El servidor está ocupado, reintentando…"
+            status.visibility = View.VISIBLE
+            ui.postDelayed({ if (!isFinishing) prepare(if (cur().live) 0L else p.currentPosition) }, 2_500)
+            return
+        }
         // Si se cae a mitad de verlo, el cronómetro empieza de nuevo para no medir de más.
         if (ready) loadStart = System.currentTimeMillis()
         if (attempt + 1 < candidates.size) { attempt++; prepare(0L); return }
@@ -708,7 +757,7 @@ class TitanPlayerActivity : Activity() {
         // Un enlace que falló deja de ser el preferido.
         prefs.edit().remove("b:" + e.url).apply()
         val tried = if (candidates.size > 1) "\nSe probaron ${candidates.size} enlaces del canal." else ""
-        status.text = "No se pudo reproducir este canal.\n" + lastReason + tried + "\n↑/↓ cambia de canal · OK abre la guía · Atrás vuelve"
+        status.text = (if (e.live) "No se pudo reproducir este canal.\n" else "No se pudo reproducir este contenido.\n") + lastReason + tried + "\n↑/↓ cambia de canal · OK abre la guía · Atrás vuelve"
         status.visibility = View.VISIBLE
     }
 
@@ -795,6 +844,7 @@ class TitanPlayerActivity : Activity() {
         if (at < 0) candidates = listOf(Cand(pr.url, pr.label)) + candidates
         attempt = maxOf(0, at)
         retried = false
+        limitWaited = false
         lastReason = ""
         ready = false
         fromPreload = true

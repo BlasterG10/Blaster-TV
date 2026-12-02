@@ -1,3 +1,12 @@
+# Titan TV 2.0.16
+
+- **Arreglo de «No se pudo reproducir este contenido · ERROR_CODE_IO_BAD_HTTP_STATUS» (Fire TV / Android):** ese código significa que el servidor IPTV rechazó la conexión (HTTP 401/403/404/458/509). Ahora Titan no se rinde al primer rechazo:
+  - Si el rechazo es por límite de conexiones (lo normal al pasar de un canal a una película, o al cambiar rápido), suelta todas las conexiones, espera 2,5 s y vuelve a intentar.
+  - Películas y series ya no tienen un solo enlace: prueban también con otra identificación de reproductor (algunos paneles Xtream rechazan a VLC) y con la otra extensión (.mp4 ↔ .mkv) por si el servidor la informó mal. La que funcione se recuerda para ese servidor.
+  - El mensaje de error dice ahora el código HTTP y la causa probable.
+- Mantiene la precarga de 2.0.15.
+- URL estable para Downloader: https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk
+
 # Titan TV 2.0.15
 
 - **Cambio de canal instantáneo con precarga (Fire TV / Android):** mientras ves un canal, el anterior y el siguiente se conectan y cargan en pausa, sin sonido ni imagen. Al pulsar ↑/↓ (o CH+/CH−) solo se cambia de reproductor y entra al momento. El canal que dejas se queda cargado por si vuelves a él.

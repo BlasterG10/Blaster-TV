@@ -123,3 +123,9 @@
 - `TitanPlayerActivity.kt`: con el canal en READY se crean hasta 2 ExoPlayer de precarga (búfer 3–20 s, 12 MB, en pausa, volumen 0, calidad más baja) en la dirección del último cambio. `takePreload()` intercambia el reproductor al pulsar ↑/↓ o elegir en la guía; el canal anterior queda como precarga. Se renuevan a los 20 s y se liberan 3 min después del último cambio.
 - Si hay errores HTTP 401/403/429/458/509 con precargas activas, se marca `nopre:<host>` (límite de conexiones de la cuenta) y se reintenta. Un error de decodificador marca `nopre` global.
 - Aún no se ha comparado con el código de MagisTV Alpha (Desktop\MagisTVAlpha): el permiso de la carpeta no se concedió en esta sesión.
+
+## 24. Titan TV 2.0.16 – rechazo HTTP (ERROR_CODE_IO_BAD_HTTP_STATUS) – 2026-12-02
+- Reporte: foto del Fire TV con «No se pudo reproducir este contenido. ERROR_CODE_IO_BAD_HTTP_STATUS» con controles de VOD (Velocidad/Audio), o sea película o serie.
+- Causa: el servidor respondió 4xx; en VOD había un solo enlace y ningún reintento.
+- `TitanPlayerActivity.kt`: `limitWaited` → con 401/403/429/458/509 antes de READY se sueltan precargas, `stop()`, espera 2,5 s y se reintenta el mismo enlace una vez. `vodCandidatesFor()`: enlace original, mismo con UA `okhttp/4.12.0`, y en Xtream la otra extensión (.mp4/.mkv/.avi). UA ganador en prefs `vua:<host>`. `Cand` lleva `ua` opcional.
+- No compilado localmente (sin Android SDK en la sesión); se compila en GitHub Actions.
