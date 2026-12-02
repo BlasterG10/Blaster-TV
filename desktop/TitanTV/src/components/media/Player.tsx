@@ -24,6 +24,7 @@ import { toast } from "sonner";
 import { useApp } from "@/stores/app";
 import { useEpg } from "@/stores/epg";
 import { isAndroid, isTauri, prewarm, proxify } from "@/lib/net";
+import { currentHint, makeCachedLoader, NextChannelPreloader, noteZap, PlayMonitor, zapDirection } from "@/lib/preload";
 import { fmtTime, nowNext } from "@/lib/epg";
 import { xtreamShortEpg } from "@/lib/xtream";
 import { fetchShortEpg } from "@/lib/shortEpg";
@@ -101,6 +102,8 @@ function rememberEngine(item: MediaItem, e: Engine) {
 // manteniendo una subida rápida de calidad cuando la conexión lo permite.
 const deviceMemoryGb = typeof navigator === "undefined" ? undefined : (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
 const lowMemoryDevice = isAndroid() || (deviceMemoryGb != null && deviceMemoryGb <= 2);
+// hls.js reutiliza lo que la precarga del siguiente canal dejó completo (lista y primer fragmento).
+const CachedLoader = makeCachedLoader(Hls);
 const HLS_CONFIG: Partial<Hls["config"]> = {
   enableWorker: true,
   lowLatencyMode: false,
@@ -475,6 +478,35 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
     prewarm(nextItem?.url);
   }, [isLive, prevItem?.url, nextItem?.url]);
 
+  // Precarga adaptativa del siguiente canal (sólo escritorio): mínima, medida y cancelable. Ver lib/preload.ts.
+  useEffect(() => {
+    if (!isLive || startMs == null || isAndroid() || !isTauri()) return;
+    const engine = chain[engineIdx];
+    const kind = engine === "hls" ? "hls" : engine === "mpegts" || engine === "ts-alt" ? "mpegts" : null;
+    if (!kind) return;
+    let pre: NextChannelPreloader | null = null;
+    let mon: PlayMonitor | null = null;
+    // Se espera un instante: el motor del canal (hls/mpegts) se crea en otro efecto de este mismo ciclo.
+    const t = window.setTimeout(() => {
+      const v = videoRef.current;
+      if (!v) return;
+      mon = new PlayMonitor(v, kind, kind === "hls" ? hlsRef.current : null, kind === "mpegts" ? (tsRef.current as unknown as { statisticsInfo?: { speed?: number } } | null) : null);
+      mon.attach();
+      pre = new NextChannelPreloader(mon, () => {
+        const c = currentHint() ?? (zapDirection() < 0 ? prevItem : nextItem) ?? nextItem ?? prevItem;
+        if (!c || c.key === item.key || c.type !== "live") return null;
+        return { item: c, engine: engineChain(c)[0] };
+      });
+      pre.start();
+    }, 1500);
+    return () => {
+      window.clearTimeout(t);
+      pre?.stop();
+      mon?.detach();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, startMs, engineIdx, reloadTick, prevItem?.key, nextItem?.key]);
+
   useEffect(() => {
     if (isLive && source?.kind === "xtream" && item.rawId) {
       xtreamShortEpg(source as XtreamSource, item.rawId).then(setShortEpg).catch(() => {});
@@ -565,7 +597,7 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
       if (Hls.isSupported()) {
         // Directo: empieza en la calidad más baja (como el reproductor nativo de Android) para que salga
         // la imagen antes; el ABR sube solo a la mejor que aguante la conexión. VOD conserva el auto.
-        const hls = new Hls(isLive ? { ...HLS_CONFIG, startLevel: 0 } : HLS_CONFIG);
+        const hls = new Hls(isLive ? { ...HLS_CONFIG, startLevel: 0, loader: CachedLoader } : HLS_CONFIG);
         hlsRef.current = hls;
         let mediaRecoveries = 0;
         hls.on(Hls.Events.MANIFEST_PARSED, onReady);
@@ -781,7 +813,11 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
     const v = videoRef.current!;
     if (!isLive) v.currentTime = Math.max(0, Math.min(v.duration || 0, v.currentTime + d));
   };
-  const zap = (target: MediaItem | null) => target && play(target, queue);
+  const zap = (target: MediaItem | null) => {
+    if (!target) return;
+    noteZap(target === prevItem ? -1 : 1);
+    play(target, queue);
+  };
   const toggleFs = () => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     else rootRef.current?.requestFullscreen?.().catch(() => {});

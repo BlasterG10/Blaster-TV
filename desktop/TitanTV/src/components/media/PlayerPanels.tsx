@@ -10,6 +10,7 @@ import { useEpg } from "@/stores/epg";
 import { fmtTime, nowNext } from "@/lib/epg";
 import { cachedShortEpg, fetchShortEpg } from "@/lib/shortEpg";
 import { prewarm } from "@/lib/net";
+import { hintPreload } from "@/lib/preload";
 import { countGroups, makeGrouper, UNASSIGNED } from "@/lib/grouping";
 import type { EpgProgram, MediaItem } from "@/lib/types";
 import { cn, norm } from "@/lib/utils";
@@ -153,7 +154,7 @@ export const PlayerGuide = forwardRef<HTMLInputElement, { current: MediaItem; qu
                     visible.current.delete(i.key);
                   };
                 }}
-                onFocus={() => prewarm(i.url)}
+                onFocus={() => (prewarm(i.url), hintPreload(i))}
                 onMouseEnter={() => prewarm(i.url)}
                 data-current={isCur}
                 onClick={() => onPick(i, shown.filter((x) => x.type !== "series"))}
