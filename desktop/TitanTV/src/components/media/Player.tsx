@@ -23,9 +23,10 @@ import {
 import { toast } from "sonner";
 import { useApp } from "@/stores/app";
 import { useEpg } from "@/stores/epg";
-import { isAndroid, isTauri, proxify } from "@/lib/net";
+import { isAndroid, isTauri, prewarm, proxify } from "@/lib/net";
 import { fmtTime, nowNext } from "@/lib/epg";
 import { xtreamShortEpg } from "@/lib/xtream";
+import { fetchShortEpg } from "@/lib/shortEpg";
 import type { EpgProgram, MediaItem, XtreamSource } from "@/lib/types";
 import { cn, errMsg, fmtDuration } from "@/lib/utils";
 import { PlayerGuide } from "./PlayerPanels";
@@ -64,6 +65,29 @@ function engineChain(item: MediaItem): Engine[] {
   }
   const i = won ? chain.indexOf(won as Engine) : -1;
   return i > 0 ? [chain[i], ...chain.filter((_, j) => j !== i)] : chain;
+}
+// Tiempo medio de arranque (media móvil) por fuente y motor: si ese servidor suele tardar, el motor
+// recibe más margen antes de pasar al siguiente (en vez de abandonar un canal que iba a entrar).
+const startKey = (item: MediaItem, e: Engine) => `titan.startms.${item.sourceId}.${e}`;
+function avgStartMs(item: MediaItem, e: Engine): number {
+  try {
+    return Number(localStorage.getItem(startKey(item, e))) || 0;
+  } catch {
+    return 0;
+  }
+}
+function recordStartMs(item: MediaItem, e: Engine, ms: number) {
+  try {
+    const prev = avgStartMs(item, e);
+    localStorage.setItem(startKey(item, e), String(Math.round(prev ? prev * 0.7 + ms * 0.3 : ms)));
+  } catch {
+    /* sin almacenamiento */
+  }
+}
+/** Margen antes de abandonar el motor: nunca menor que el fijo de siempre, hasta un tope. */
+function engineTimeoutMs(item: MediaItem, e: Engine, base: number, cap: number): number {
+  const avg = avgStartMs(item, e);
+  return avg ? Math.max(base, Math.min(cap, Math.round(avg * 2.5 + 1000))) : base;
 }
 function rememberEngine(item: MediaItem, e: Engine) {
   try {
@@ -256,21 +280,14 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
       }),
     };
     // El reproductor nativo pide la guía (actual / siguiente) del canal que muestra.
+    // Además de ese canal se resuelven los vecinos de la lista (±) con EPG corta de Xtream, 4 a la vez,
+    // y se le envían al reproductor, para que el "AHORA" de la guía de canales salga ya relleno.
     const ew = window as unknown as { __titanEpg?: (i: number) => void };
-    ew.__titanEpg = async (i: number) => {
-      const q = list[i];
-      if (!q || q.type !== "live") return;
-      let progs = epgFromIndex(q);
-      if (!progs?.length) {
-        const src = useApp.getState().sources.find((x) => x.id === q.sourceId);
-        if (src?.kind === "xtream" && q.rawId) {
-          try {
-            progs = await xtreamShortEpg(src as XtreamSource, q.rawId);
-          } catch {
-            progs = undefined;
-          }
-        }
-      }
+    let closed = false;
+    let focus = idx;
+    const pushed = new Set<number>();
+    const pushEpg = (i: number, progs?: EpgProgram[]) => {
+      if (closed) return;
       const nn = nowNext(progs);
       try {
         nativePlayer()?.epg?.(i, JSON.stringify({ now: toNative(nn.now), next: toNative(nn.next) }));
@@ -278,10 +295,55 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
         /* reproductor cerrado */
       }
     };
+    const resolveEpg = async (i: number): Promise<EpgProgram[] | undefined> => {
+      const q = list[i];
+      if (!q || q.type !== "live") return undefined;
+      const fromIdx = epgFromIndex(q);
+      if (fromIdx?.length) return fromIdx;
+      return fetchShortEpg(q, () => !closed && Math.abs(i - focus) <= 14);
+    };
+    const prefetchAround = (center: number) => {
+      for (let d = 1; d <= 10; d++) {
+        for (const j of [center + d, center - d]) {
+          if (j < 0 || j >= list.length || pushed.has(j)) continue;
+          pushed.add(j);
+          resolveEpg(j).then((progs) => progs?.length && pushEpg(j, progs));
+        }
+      }
+    };
+    ew.__titanEpg = async (i: number) => {
+      const q = list[i];
+      if (!q || q.type !== "live") return;
+      focus = i;
+      const progs = await resolveEpg(i);
+      pushEpg(i, progs);
+      pushed.add(i);
+      prefetchAround(i);
+    };
+    // Fuentes sin EPG corta (M3U con XMLTV): la guía completa se procesa en un Worker y, al estar
+    // lista, se envían al reproductor los canales cercanos al que se está viendo.
+    let unsub: (() => void) | undefined;
+    const needsFull = list.some((q) => q.type === "live" && useApp.getState().sources.find((x) => x.id === q.sourceId)?.kind !== "xtream");
+    if (needsFull) {
+      const cat = useApp.getState().catalog;
+      const urls = [cat?.epgUrl, ...(cat?.epgUrls ?? [])];
+      const sendWindow = () => {
+        for (let j = Math.max(0, focus - 30); j < Math.min(list.length, focus + 30); j++) {
+          const progs = epgFromIndex(list[j]);
+          if (progs?.length) pushEpg(j, progs);
+        }
+      };
+      unsub = useEpg.subscribe((st, prev) => {
+        if (st.index && st.index !== prev.index) sendWindow();
+      });
+      useEpg.getState().ensure(urls);
+    }
     const w = window as unknown as { __titanNativeClosed?: (i: number, pos: number, dur: number) => void };
     w.__titanNativeClosed = (i, pos, dur) => {
       w.__titanNativeClosed = undefined;
       ew.__titanEpg = undefined;
+      closed = true;
+      unsub?.();
       const st = useApp.getState();
       const last = list[i] ?? item;
       if (last.type === "live") st.recordHistory(last);
@@ -300,6 +362,10 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
       toast.error("No se pudo abrir el reproductor");
       useApp.getState().closePlayer();
     }
+    return () => {
+      closed = true;
+      unsub?.();
+    };
   }, [item, queue]);
   return <div className="fixed inset-0 z-50 bg-black" />;
 }
@@ -383,6 +449,23 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
   }, [epgIndex, item, isLive, shortEpg]);
   const { now, next } = nowNext(epgList);
 
+  // Al abrir la guía de canales: la guía completa se carga ya (en un Worker, sin tirones en el vídeo)
+  // y se calienta la conexión con el servidor para que cambiar de canal arranque antes.
+  useEffect(() => {
+    if (!guideOpen || !isLive) return;
+    const cat = useApp.getState().catalog;
+    useEpg.getState().ensure([cat?.epgUrl, ...(cat?.epgUrls ?? [])]);
+    prewarm(item.url);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guideOpen, isLive]);
+
+  // Canales vecinos (↑/↓, CH+/CH−): la conexión con su servidor ya está abierta cuando se pulsa.
+  useEffect(() => {
+    if (!isLive) return;
+    prewarm(prevItem?.url);
+    prewarm(nextItem?.url);
+  }, [isLive, prevItem?.url, nextItem?.url]);
+
   useEffect(() => {
     if (isLive && source?.kind === "xtream" && item.rawId) {
       xtreamShortEpg(source as XtreamSource, item.rawId).then(setShortEpg).catch(() => {});
@@ -453,14 +536,19 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
     const onPlaying = () => {
       if (started) return;
       started = true;
-      setStartMs(Math.round(performance.now() - t0));
+      const took = Math.round(performance.now() - t0);
+      setStartMs(took);
       rememberEngine(item, engine);
+      recordStartMs(item, engine, took);
     };
     v.addEventListener("playing", onPlaying);
 
     // Si el motor no arranca a tiempo, se pasa al siguiente en vez de esperar al error
     // (que puede tardar 20–60 s). El último motor tiene todo el tiempo que necesite.
-    if (!isLast) later(engine === "ts-alt" ? 3500 : isLive ? 7000 : 15000, () => !started && tryNext("tardó demasiado en arrancar"));
+    if (!isLast) {
+      const limit = engine === "ts-alt" ? engineTimeoutMs(item, engine, 3500, 8000) : isLive ? engineTimeoutMs(item, engine, 7000, 12000) : 15000;
+      later(limit, () => !started && tryNext("tardó demasiado en arrancar"));
+    }
     // El último motor tampoco espera para siempre: sin imagen en 25 s (directo) o 45 s (VOD) se avisa.
     else later(isLive ? 25000 : 45000, () => !started && tryNext("tardó demasiado en arrancar"));
 

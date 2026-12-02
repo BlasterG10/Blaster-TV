@@ -1,58 +1,93 @@
 // Guía (EPG) en formato XMLTV. Para no agotar memoria en teléfonos/Fire TV sólo
 // se conservan los programas de las próximas horas de cada canal.
+// El procesado se hace en un Web Worker (sin bloquear el vídeo) y el resultado se guarda en
+// IndexedDB (clave "epg:<hash de la URL>") para que las siguientes aperturas sean instantáneas.
 import { httpFetch } from "./net";
+import { idbGet, idbSet } from "./idb";
 import type { EpgProgram } from "./types";
+import { parseXmltvAsync, xmltvToEntries, type EpgEntries, type EpgIndex } from "./epgParse";
 
-export type EpgIndex = Map<string, EpgProgram[]>;
+export type { EpgIndex };
 
+const EPG_TTL = 3 * 3600_000;
+const HOURS_AHEAD = 12;
 const cache = new Map<string, { at: number; index: EpgIndex }>();
+const inflight = new Map<string, Promise<EpgIndex>>();
 
-function parseXmltvDate(s: string): number {
-  // 20261128140000 +0100
-  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?\s*([+-]\d{4})?/.exec(s.trim());
-  if (!m) return NaN;
-  const [, y, mo, d, h, mi, se = "00", tz] = m;
-  let ms = Date.UTC(+y, +mo - 1, +d, +h, +mi, +se);
-  if (tz) {
-    const sign = tz[0] === "-" ? -1 : 1;
-    ms -= sign * (Number(tz.slice(1, 3)) * 60 + Number(tz.slice(3, 5))) * 60000;
-  }
-  return ms;
+/** Versión síncrona de siempre (la usan pruebas/otros módulos); el flujo normal usa el Worker. */
+export const parseXmltv = (xml: string, hoursAhead = HOURS_AHEAD): Promise<EpgIndex> => parseXmltvAsync(xml, hoursAhead, true);
+
+// La URL de la guía puede llevar usuario y contraseña: en IndexedDB sólo se usa su hash.
+function urlKey(url: string): string {
+  let h = 5381;
+  for (let i = 0; i < url.length; i++) h = ((h << 5) + h + url.charCodeAt(i)) | 0;
+  return `epg:${(h >>> 0).toString(36)}:${url.length}`;
 }
 
-const decode = (s: string) =>
-  s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").trim();
+interface StoredEpg {
+  at: number;
+  entries: EpgEntries;
+}
 
-export function parseXmltv(xml: string, hoursAhead = 12): EpgIndex {
-  const now = Date.now();
-  const limit = now + hoursAhead * 3600_000;
-  const idx: EpgIndex = new Map();
-  const re = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(xml))) {
-    const attrs = m[1];
-    const start = parseXmltvDate(/start="([^"]+)"/.exec(attrs)?.[1] ?? "");
-    const end = parseXmltvDate(/stop="([^"]+)"/.exec(attrs)?.[1] ?? "");
-    if (!(end > now) || start > limit) continue;
-    const ch = /channel="([^"]+)"/.exec(attrs)?.[1];
-    if (!ch) continue;
-    const title = decode(/<title[^>]*>([\s\S]*?)<\/title>/.exec(m[2])?.[1] ?? "");
-    const desc = decode(/<desc[^>]*>([\s\S]*?)<\/desc>/.exec(m[2])?.[1] ?? "");
-    const list = idx.get(ch.toLowerCase()) ?? [];
-    list.push({ title, desc: desc || undefined, start, end });
-    idx.set(ch.toLowerCase(), list);
+async function fetchBytes(url: string): Promise<ArrayBuffer> {
+  const r = await httpFetch(url, { timeoutMs: 180000 });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return await r.arrayBuffer();
+}
+
+function parseInWorker(buf: ArrayBuffer): Promise<EpgEntries> {
+  return new Promise((resolve, reject) => {
+    let w: Worker;
+    try {
+      w = new Worker(new URL("./epg.worker.ts", import.meta.url), { type: "module" });
+    } catch (e) {
+      reject(e);
+      return;
+    }
+    w.onmessage = (ev: MessageEvent<{ entries?: EpgEntries; error?: string }>) => {
+      w.terminate();
+      if (ev.data.entries) resolve(ev.data.entries);
+      else reject(new Error(ev.data.error || "No se pudo procesar la guía"));
+    };
+    w.onerror = () => {
+      w.terminate();
+      reject(new Error("worker"));
+    };
+    w.postMessage({ buf, hours: HOURS_AHEAD }, [buf]);
+  });
+}
+
+async function download(url: string): Promise<EpgIndex> {
+  let entries: EpgEntries;
+  try {
+    entries = await parseInWorker(await fetchBytes(url));
+  } catch {
+    // Sin Worker (o falló): se vuelve a bajar y se procesa en el hilo principal cediendo cada ~10 ms.
+    entries = await xmltvToEntries(await fetchBytes(url), HOURS_AHEAD, true);
   }
-  for (const l of idx.values()) l.sort((a, b) => a.start - b.start);
-  return idx;
+  const index: EpgIndex = new Map(entries);
+  const at = Date.now();
+  cache.set(url, { at, index });
+  idbSet(urlKey(url), { at, entries } satisfies StoredEpg).catch(() => {});
+  return index;
 }
 
 export async function loadEpg(url: string): Promise<EpgIndex> {
   const c = cache.get(url);
-  if (c && Date.now() - c.at < 3 * 3600_000) return c.index;
-  const xml = await fetchXmltv(url);
-  const index = parseXmltv(xml);
-  cache.set(url, { at: Date.now(), index });
-  return index;
+  if (c && Date.now() - c.at < EPG_TTL) return c.index;
+  const running = inflight.get(url);
+  if (running) return running;
+  const p = (async () => {
+    const stored = await idbGet<StoredEpg>(urlKey(url)).catch(() => undefined);
+    if (stored && Date.now() - stored.at < EPG_TTL) {
+      const index: EpgIndex = new Map(stored.entries);
+      cache.set(url, { at: stored.at, index });
+      return index;
+    }
+    return download(url);
+  })().finally(() => inflight.delete(url));
+  inflight.set(url, p);
+  return p;
 }
 
 export function nowNext(list?: EpgProgram[]): { now?: EpgProgram; next?: EpgProgram } {
@@ -64,16 +99,3 @@ export function nowNext(list?: EpgProgram[]): { now?: EpgProgram; next?: EpgProg
 }
 
 export const fmtTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-
-/** Descarga la guía; si viene comprimida (.gz, como admitía Magis) la descomprime en el dispositivo. */
-async function fetchXmltv(url: string): Promise<string> {
-  const r = await httpFetch(url, { timeoutMs: 180000 });
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const buf = new Uint8Array(await r.arrayBuffer());
-  const gz = buf.length > 2 && buf[0] === 0x1f && buf[1] === 0x8b;
-  if (gz && "DecompressionStream" in window) {
-    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
-    return await new Response(stream).text();
-  }
-  return new TextDecoder().decode(buf);
-}

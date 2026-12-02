@@ -8,8 +8,10 @@ import { Check, FolderPlus, Search, Tv, X } from "lucide-react";
 import { useApp } from "@/stores/app";
 import { useEpg } from "@/stores/epg";
 import { fmtTime, nowNext } from "@/lib/epg";
+import { cachedShortEpg, fetchShortEpg } from "@/lib/shortEpg";
+import { prewarm } from "@/lib/net";
 import { countGroups, makeGrouper, UNASSIGNED } from "@/lib/grouping";
-import type { MediaItem } from "@/lib/types";
+import type { EpgProgram, MediaItem } from "@/lib/types";
 import { cn, norm } from "@/lib/utils";
 import { Poster } from "./Cards";
 
@@ -18,6 +20,7 @@ export const PlayerGuide = forwardRef<HTMLInputElement, { current: MediaItem; qu
     const catalog = useApp((s) => s.catalog);
     const sources = useApp((s) => s.sources);
     const epgIndex = useEpg((s) => s.index);
+    const epgStatus = useEpg((s) => s.status);
     const base = useMemo(() => (current.type === "live" ? catalog?.live ?? queue : queue), [catalog, current.type, queue]);
     const groupOf = useMemo(() => (catalog ? makeGrouper("category", catalog, sources, {}) : () => ""), [catalog, sources]);
     const groups = useMemo(() => countGroups(base, groupOf, false), [base, groupOf]);
@@ -31,6 +34,45 @@ export const PlayerGuide = forwardRef<HTMLInputElement, { current: MediaItem; qu
       if (n) l = base.filter((i) => norm(i.title).includes(n));
       return l.slice(0, 400);
     }, [base, group, groupOf, q]);
+
+    // "AHORA" de los canales visibles: mientras la guía completa no está lista (o no trae ese canal)
+    // se pide la EPG corta de Xtream, 4 a la vez y sólo de lo que se ve en la lista.
+    const [shortMap, setShortMap] = useState<Map<string, EpgProgram[]>>(() => new Map());
+    const visible = useRef(new Set<string>());
+    const byKey = useRef(new Map<string, MediaItem>());
+    byKey.current = new Map(shown.map((i) => [i.key, i]));
+    const epgIndexRef = useRef(epgIndex);
+    epgIndexRef.current = epgIndex;
+    const [observer, setObserver] = useState<IntersectionObserver | null>(null);
+    useEffect(() => {
+      if (typeof IntersectionObserver === "undefined") return;
+      const io = new IntersectionObserver(
+        (entries) => {
+          for (const en of entries) {
+            const key = (en.target as HTMLElement).dataset.key;
+            if (!key) continue;
+            if (!en.isIntersecting) {
+              visible.current.delete(key);
+              continue;
+            }
+            visible.current.add(key);
+            const it = byKey.current.get(key);
+            if (!it || it.type !== "live" || !it.rawId) continue;
+            if (it.epgId && epgIndexRef.current?.get(it.epgId.toLowerCase())?.length) continue;
+            const hit = cachedShortEpg(it);
+            const put = (progs: EpgProgram[]) => progs.length && setShortMap((m) => (m.has(key) ? m : new Map(m).set(key, progs)));
+            if (hit) put(hit);
+            else fetchShortEpg(it, () => visible.current.has(key)).then(put);
+          }
+        },
+        { root: listRef.current, rootMargin: "120px 0px" },
+      );
+      setObserver(io);
+      return () => io.disconnect();
+    }, []);
+    useEffect(() => {
+      prewarm(current.url);
+    }, [current.url]);
 
     // Al abrir, el foco va al canal que se está viendo.
     useEffect(() => {
@@ -46,6 +88,7 @@ export const PlayerGuide = forwardRef<HTMLInputElement, { current: MediaItem; qu
           <p className="flex-1 text-sm font-bold tracking-wider">
             GUÍA <span className="font-normal text-white/50"> · canales y contenido</span>
           </p>
+          {epgStatus === "loading" && <span className="animate-pulse text-xs text-white/50">Cargando guía…</span>}
           <button aria-label="Cerrar guía" onClick={onClose} className="grid size-10 place-items-center rounded-full hover:bg-white/15">
             <X className="size-5" />
           </button>
@@ -68,11 +111,23 @@ export const PlayerGuide = forwardRef<HTMLInputElement, { current: MediaItem; qu
         </div>
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {shown.map((i) => {
-            const { now } = i.epgId ? nowNext(epgIndex?.get(i.epgId.toLowerCase())) : {};
+            const full = i.epgId ? epgIndex?.get(i.epgId.toLowerCase()) : undefined;
+            const { now } = nowNext(full?.length ? full : shortMap.get(i.key));
             const isCur = i.key === current.key;
             return (
               <button
                 key={i.key}
+                data-key={i.key}
+                ref={(el) => {
+                  if (!el || !observer) return;
+                  observer.observe(el);
+                  return () => {
+                    observer.unobserve(el);
+                    visible.current.delete(i.key);
+                  };
+                }}
+                onFocus={() => prewarm(i.url)}
+                onMouseEnter={() => prewarm(i.url)}
                 data-current={isCur}
                 onClick={() => onPick(i, shown.filter((x) => x.type !== "series"))}
                 className={cn("flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-white/10 focus-visible:bg-white/15", isCur && "bg-[#a8c7fa]/20")}
