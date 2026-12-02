@@ -113,7 +113,27 @@ class TitanPlayerActivity : Activity() {
     private val stats = HashMap<Int, String>()
     private lateinit var prefs: SharedPreferences
     private lateinit var barStat: TextView
-    private lateinit var trackSelector: DefaultTrackSelector
+    private var fromPreload = false
+
+    // ---- Precarga del canal anterior y el siguiente ----
+    // Mientras ves un canal, el anterior y el siguiente ya se están conectando y cargando en
+    // pausa (sin sonido ni imagen). Al pulsar ↑/↓ sólo se cambia de reproductor: entra al momento.
+    // El canal que dejas se queda cargado para volver a él. Cada precarga se renueva a los 20 s
+    // para no quedarse atrasada respecto al directo, y se sueltan 3 min después del último cambio.
+    private class Pre(val idx: Int, val p: ExoPlayer, val url: String, val label: String, val born: Long) { var ready = false }
+    private val pre = HashMap<Int, Pre>()
+    private var lastStep = 1
+    private var lastZap = 0L
+    private val PRE_AGE = 20_000L
+    private val PRE_LINGER = 180_000L
+    private val preTick = object : Runnable {
+        override fun run() {
+            if (isFinishing) return
+            if (System.currentTimeMillis() - lastZap > PRE_LINGER) { clearPreloads(); return }
+            preloadNeighbors()
+            ui.postDelayed(this, 5_000)
+        }
+    }
     // Vigila el canal mientras carga: muestra los segundos y, si un enlace se queda colgado,
     // pasa al siguiente sin esperar a que el servidor dé error.
     private val watchdog = object : Runnable {
@@ -406,6 +426,8 @@ class TitanPlayerActivity : Activity() {
 
     private fun pick(pos: Int) {
         if (pos == index) { closeGuide(); showBar(); return }
+        lastZap = System.currentTimeMillis()
+        if (cur().live && takePreload(pos)) { adapter.notifyDataSetChanged(); poke(); return }
         index = pos
         adapter.notifyDataSetChanged()
         status.visibility = View.GONE
@@ -445,28 +467,41 @@ class TitanPlayerActivity : Activity() {
     // ---------------- Reproducción ----------------
     private fun cur() = items[index]
 
-    private fun buildPlayer(): ExoPlayer {
+    private fun buildPlayer(preload: Boolean = false): ExoPlayer {
         // Búfer corto para arrancar rápido (como Magis) y amplio una vez en marcha para no cortarse.
-        val load = DefaultLoadControl.Builder()
+        // Las precargas guardan poco (20 s / 12 MB) para no gastar memoria del Fire TV.
+        val load = if (preload) DefaultLoadControl.Builder()
+            .setBufferDurationsMs(3_000, 20_000, 500, 2_000)
+            .setTargetBufferBytes(12 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+        else DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 50_000, 500, 2_000)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         // HLS con varias calidades: se empieza en la más baja (sale imagen antes) y en cuanto hay
         // video se libera para que suba sola a la mejor que aguante la conexión.
         val meter = DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(500_000L).build()
-        trackSelector = DefaultTrackSelector(this, AdaptiveTrackSelection.Factory(2_000, 25_000, 25_000, 0.75f))
+        val selector = DefaultTrackSelector(this, AdaptiveTrackSelection.Factory(2_000, 25_000, 25_000, 0.75f))
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
         val p = ExoPlayer.Builder(this, renderers)
             .setLoadControl(load)
             .setBandwidthMeter(meter)
-            .setTrackSelector(trackSelector)
+            .setTrackSelector(selector)
             .build()
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
+                if (p !== player) {
+                    if (state == Player.STATE_READY) pre.values.firstOrNull { it.p === p }?.ready = true
+                    return
+                }
                 if (state == Player.STATE_READY) onReady()
                 if (state == Player.STATE_ENDED && items.isNotEmpty() && !cur().live) next(1)
             }
-            override fun onPlayerError(error: PlaybackException) = onError(error)
+            override fun onPlayerError(error: PlaybackException) {
+                if (p !== player) { onPreloadError(p, error); return }
+                onError(error)
+            }
         })
         return p
     }
@@ -553,6 +588,8 @@ class TitanPlayerActivity : Activity() {
 
     private fun load(positionMs: Long) {
         val e = cur()
+        releasePre(index)
+        lastZap = System.currentTimeMillis()
         candidates = candidatesFor(e)
         attempt = 0
         retried = false
@@ -569,7 +606,9 @@ class TitanPlayerActivity : Activity() {
         attemptStart = System.currentTimeMillis()
         view.useController = !e.live
         // Empieza en la calidad más baja; onReady() la libera.
-        trackSelector.setParameters(trackSelector.buildUponParameters().setForceLowestBitrate(e.live))
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setForceLowestBitrate(e.live).build()
+        p.volume = 1f
+        fromPreload = false
         p.setMediaSource(source(candidates[attempt].url, e))
         if (positionMs > 0 && !e.live) p.seekTo(positionMs)
         p.playWhenReady = true
@@ -587,16 +626,21 @@ class TitanPlayerActivity : Activity() {
         ui.removeCallbacks(watchdog)
         val e = cur()
         if (!e.live) return
-        ui.postDelayed({ if (ready) trackSelector.setParameters(trackSelector.buildUponParameters().setForceLowestBitrate(false)) }, 1_200)
+        val mp = player
+        ui.postDelayed({ if (ready && mp != null && mp === player) mp.trackSelectionParameters = mp.trackSelectionParameters.buildUpon().setForceLowestBitrate(false).build() }, 1_200)
+        // Con el canal ya en pantalla se precargan el anterior y el siguiente.
+        ui.removeCallbacks(preTick)
+        ui.postDelayed(preTick, 700)
         val ms = System.currentTimeMillis() - loadStart
         val c = candidates.getOrNull(attempt) ?: return
         // Se guarda el enlace ganador y el tiempo: la próxima vez se entra directo por ahí.
         prefs.edit()
             .putString("b:" + e.url, c.url)
-            .putLong("t:" + e.url, ms)
+            .putLong("t:" + e.url, if (fromPreload) maxOf(ms, measured(e.url)) else ms)
             .putString("f:" + host(c.url), fmtOf(c.url))
             .apply()
-        stats[index] = "⚡ " + String.format(Locale.US, "%.1f s", ms / 1000.0) + " · " + c.label + if (attempt > 0) "  (enlace ${attempt + 1})" else ""
+        val extra = if (fromPreload) "  · precargado" else if (attempt > 0) "  (enlace ${attempt + 1})" else ""
+        stats[index] = "⚡ " + String.format(Locale.US, "%.1f s", ms / 1000.0) + " · " + c.label + extra
         if (bar.visibility == View.VISIBLE) fillBar()
     }
 
@@ -638,6 +682,15 @@ class TitanPlayerActivity : Activity() {
             p.seekToDefaultPosition(); p.prepare(); return
         }
         ui.removeCallbacks(watchdog)
+        // Si el servidor rechaza el canal mientras hay precargas, probablemente la cuenta sólo
+        // admite una conexión: se sueltan, no se vuelve a precargar en ese servidor y se reintenta.
+        if (pre.isNotEmpty() && (isLimitError(err) || isDecoderError(err))) {
+            clearPreloads()
+            if (isDecoderError(err)) prefs.edit().putBoolean("nopre", true).apply()
+            else prefs.edit().putBoolean("nopre:" + host(cur().url), true).apply()
+            ui.postDelayed({ if (!isFinishing) prepare(0L) }, 400)
+            return
+        }
         lastReason = reasonFor(err)
         // Si se cae a mitad de verlo, el cronómetro empieza de nuevo para no medir de más.
         if (ready) loadStart = System.currentTimeMillis()
@@ -659,9 +712,114 @@ class TitanPlayerActivity : Activity() {
         status.visibility = View.VISIBLE
     }
 
+    private fun httpCode(err: PlaybackException): Int {
+        var c: Throwable? = err.cause
+        var d = 0
+        while (c != null && d < 6) {
+            if (c is HttpDataSource.InvalidResponseCodeException) return c.responseCode
+            c = c.cause; d++
+        }
+        return 0
+    }
+    private fun isLimitError(err: PlaybackException) = httpCode(err) in setOf(401, 403, 429, 458, 509)
+    private fun isDecoderError(err: PlaybackException) = err.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+        err.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
+
+    private fun preloadAllowed(): Boolean = items.size > 1 && cur().live &&
+        !prefs.getBoolean("nopre", false) && !prefs.getBoolean("nopre:" + host(cur().url), false)
+
+    private fun releasePre(i: Int) {
+        pre.remove(i)?.p?.release()
+    }
+
+    private fun clearPreloads() {
+        ui.removeCallbacks(preTick)
+        for (k in pre.keys.toList()) releasePre(k)
+    }
+
+    private fun preloadNeighbors() {
+        if (isFinishing || !ready || !preloadAllowed()) { if (!preloadAllowed()) clearPreloads(); return }
+        val n = items.size
+        val want = linkedSetOf((index + lastStep + n) % n, (index - lastStep + n) % n).filter { it != index && items[it].live }
+        for (k in pre.keys.toList()) if (k !in want) releasePre(k)
+        val now = System.currentTimeMillis()
+        for (i in want) {
+            val old = pre[i]
+            if (old != null && now - old.born < PRE_AGE) continue
+            releasePre(i)
+            val e = items[i]
+            val c = candidatesFor(e).first()
+            val p = buildPlayer(preload = true)
+            p.volume = 0f
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setForceLowestBitrate(true).build()
+            pre[i] = Pre(i, p, c.url, c.label, now)
+            p.setMediaSource(source(c.url, e))
+            p.playWhenReady = false
+            p.prepare()
+        }
+    }
+
+    private fun onPreloadError(p: ExoPlayer, err: PlaybackException) {
+        val pr = pre.values.firstOrNull { it.p === p } ?: run { p.release(); return }
+        releasePre(pr.idx)
+        if (isLimitError(err)) {
+            // La cuenta no admite más conexiones: no precargar en este servidor.
+            prefs.edit().putBoolean("nopre:" + host(pr.url), true).apply()
+            clearPreloads()
+        }
+    }
+
+    // Cambia al canal precargado: sólo se mueve la imagen y el sonido al otro reproductor.
+    private fun takePreload(target: Int): Boolean {
+        val pr = pre[target] ?: return false
+        if (System.currentTimeMillis() - pr.born > PRE_AGE + 10_000) { releasePre(target); return false }
+        pre.remove(target)
+        ui.removeCallbacks(zap)
+        ui.removeCallbacks(watchdog)
+        val old = player
+        val oldIdx = index
+        val oldCand = candidates.getOrNull(attempt)
+        // El canal que dejas queda precargado (en pausa) para volver a él al momento.
+        if (old != null) {
+            if (ready && oldCand != null && cur().live && preloadAllowed()) {
+                old.playWhenReady = false
+                old.volume = 0f
+                releasePre(oldIdx)
+                pre[oldIdx] = Pre(oldIdx, old, oldCand.url, oldCand.label, System.currentTimeMillis()).also { it.ready = true }
+            } else old.release()
+        }
+        index = target
+        val e = cur()
+        candidates = candidatesFor(e)
+        val at = candidates.indexOfFirst { it.url == pr.url }
+        if (at < 0) candidates = listOf(Cand(pr.url, pr.label)) + candidates
+        attempt = maxOf(0, at)
+        retried = false
+        lastReason = ""
+        ready = false
+        fromPreload = true
+        loadStart = System.currentTimeMillis()
+        attemptStart = loadStart
+        player = pr.p
+        view.player = pr.p
+        view.useController = false
+        pr.p.volume = 1f
+        pr.p.playWhenReady = true
+        status.visibility = View.GONE
+        adapter.notifyDataSetChanged()
+        showBar()
+        if (pr.p.playbackState == Player.STATE_READY) onReady()
+        else { ui.postDelayed(watchdog, 500); if (pr.p.playbackState == Player.STATE_IDLE) pr.p.prepare() }
+        return true
+    }
+
     private fun next(step: Int) {
         if (items.size < 2) return
-        index = (index + step + items.size) % items.size
+        lastStep = if (step < 0) -1 else 1
+        lastZap = System.currentTimeMillis()
+        val target = (index + step + items.size) % items.size
+        if (cur().live && takePreload(target)) return
+        index = target
         status.visibility = View.GONE
         // Se suelta ya la conexión del canal anterior: muchos servidores sólo permiten una.
         ui.removeCallbacks(watchdog)
@@ -752,6 +910,7 @@ class TitanPlayerActivity : Activity() {
     override fun onDestroy() {
         report()
         ui.removeCallbacksAndMessages(null)
+        for (k in pre.keys.toList()) releasePre(k)
         player?.release()
         player = null
         if (instance?.get() === this) instance = null

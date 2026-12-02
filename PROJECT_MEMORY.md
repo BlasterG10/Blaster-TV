@@ -117,3 +117,9 @@
 - HLS con varias calidades: `setForceLowestBitrate(true)` al preparar y se libera 1,2 s después de READY; `AdaptiveTrackSelection` sube a los 2 s. Los flujos `.ts` de Xtream tienen una sola calidad, así que ahí no aplica.
 - Mensajes de error con causa (HTTP 401/403/404/458/509/5xx, tiempo agotado, sin red, formato no compatible).
 - Verificación: `tsc` y `npm run build` correctos; Kotlin y APK compilados en GitHub Actions. No medido en hardware real.
+
+## 23. Titan TV 2.0.15 – precarga de canal anterior/siguiente – 2026-12-02
+- Petición: Magis Alpha sigue arrancando más rápido; precargar el canal anterior y el siguiente.
+- `TitanPlayerActivity.kt`: con el canal en READY se crean hasta 2 ExoPlayer de precarga (búfer 3–20 s, 12 MB, en pausa, volumen 0, calidad más baja) en la dirección del último cambio. `takePreload()` intercambia el reproductor al pulsar ↑/↓ o elegir en la guía; el canal anterior queda como precarga. Se renuevan a los 20 s y se liberan 3 min después del último cambio.
+- Si hay errores HTTP 401/403/429/458/509 con precargas activas, se marca `nopre:<host>` (límite de conexiones de la cuenta) y se reintenta. Un error de decodificador marca `nopre` global.
+- Aún no se ha comparado con el código de MagisTV Alpha (Desktop\MagisTVAlpha): el permiso de la carpeta no se concedió en esta sesión.
