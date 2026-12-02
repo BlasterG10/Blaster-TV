@@ -35,10 +35,32 @@ function Live() {
   const [filter, setFilter] = useState("");
 
   useEffect(() => {
-    // La guía se descarga en segundo plano la primera vez que se abre TV en vivo.
-    const t = setTimeout(() => epg.ensure([catalog.epgUrl, ...(catalog.epgUrls ?? [])]), 600);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // La guía se descarga en segundo plano la primera vez que se abre TV en vivo, pero sólo cuando
+    // el equipo está libre y no hay un canal reproduciéndose: procesar el XMLTV bloquea el hilo
+    // principal y provocaba tirones justo al abrir el primer canal.
+    let cancelled = false;
+    let timer = 0;
+    let idle = 0;
+    const urls = [catalog.epgUrl, ...(catalog.epgUrls ?? [])];
+    const playing = () => !!useApp.getState().player.item;
+    const retry = () => { timer = window.setTimeout(attempt, 5000); };
+    const run = () => {
+      if (cancelled) return;
+      if (playing()) return retry();
+      useEpg.getState().ensure(urls);
+    };
+    const attempt = () => {
+      if (cancelled) return;
+      if (playing()) return retry();
+      if ("requestIdleCallback" in window) idle = window.requestIdleCallback(run, { timeout: 8000 });
+      else run();
+    };
+    timer = window.setTimeout(attempt, 600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      if (idle && "cancelIdleCallback" in window) window.cancelIdleCallback(idle);
+    };
   }, [catalog]);
 
   useEffect(() => sessionStorage.setItem("titan.liveCat", cat), [cat]);

@@ -25,6 +25,10 @@ if (!x.includes("android.software.leanback")) {
     '<uses-feature android:name="android.software.leanback" android:required="false" />\n    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />\n    <application',
   );
 }
+// Actualizador integrado: instalar el APK de una versión nueva con PackageInstaller.
+if (!x.includes("REQUEST_INSTALL_PACKAGES")) {
+  x = x.replace(/<application/, '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application');
+}
 if (!x.includes("LEANBACK_LAUNCHER")) {
   x = x.replace(
     '<category android:name="android.intent.category.LAUNCHER" />',
@@ -121,7 +125,7 @@ if (!mainKt) {
 }
 const pkg = (fs.readFileSync(mainKt, "utf8").match(/^package\s+([\w.]+)/m) || [])[1] || "com.titantv.app";
 const tplDir = path.join(__dirname, "..", "android", "kotlin");
-for (const f of ["MainActivity.kt", "TitanNativeBridge.kt", "TitanPlayerActivity.kt"]) {
+for (const f of ["MainActivity.kt", "TitanNativeBridge.kt", "TitanPlayerActivity.kt", "TitanUpdater.kt"]) {
   const src = fs.readFileSync(path.join(tplDir, f), "utf8").replace(/__PKG__/g, pkg);
   fs.writeFileSync(path.join(path.dirname(mainKt), f), src);
 }

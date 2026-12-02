@@ -74,18 +74,31 @@ export async function xtreamLogin(s: XtreamSource) {
   return r.user_info;
 }
 
+const CATALOG_TIMEOUT_MS = 120_000;
 const arr = <T,>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
 
 export async function xtreamCatalog(s: XtreamSource): Promise<Catalog> {
   const base = normalizeServer(s.server);
+  // Los paneles grandes tardan en responder get_live_streams / get_vod_streams: 30 s era poco y un
+  // tiempo agotado se convertía en lista vacía. Cada llamada se tolera por separado, pero si el
+  // catálogo completo llega vacío se lanza un error para no pisar la copia buena en caché.
+  let failed: unknown;
+  const call = <T,>(action: string) =>
+    getJson<T[]>(api(s, { action }), { timeoutMs: CATALOG_TIMEOUT_MS }).catch((e) => {
+      failed ??= e;
+      return [] as T[];
+    });
   const [lc, ls, vc, vs, sc, ss] = await Promise.all([
-    getJson<XCat[]>(api(s, { action: "get_live_categories" })).catch(() => []),
-    getJson<XLive[]>(api(s, { action: "get_live_streams" })).catch(() => []),
-    getJson<XCat[]>(api(s, { action: "get_vod_categories" })).catch(() => []),
-    getJson<XVod[]>(api(s, { action: "get_vod_streams" })).catch(() => []),
-    getJson<XCat[]>(api(s, { action: "get_series_categories" })).catch(() => []),
-    getJson<XSeries[]>(api(s, { action: "get_series" })).catch(() => []),
+    call<XCat>("get_live_categories"),
+    call<XLive>("get_live_streams"),
+    call<XCat>("get_vod_categories"),
+    call<XVod>("get_vod_streams"),
+    call<XCat>("get_series_categories"),
+    call<XSeries>("get_series"),
   ]);
+  if (!arr(ls).length && !arr(vs).length && !arr(ss).length) {
+    throw failed instanceof Error ? failed : new Error("El servidor devolvió un catálogo vacío");
+  }
 
   const categories: Category[] = [
     ...arr<XCat>(lc).map((c) => ({ id: `live:${c.category_id}`, name: c.category_name, type: "live" as const })),

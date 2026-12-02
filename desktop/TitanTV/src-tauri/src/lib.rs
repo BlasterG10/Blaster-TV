@@ -1,5 +1,6 @@
 mod proxy;
 mod receive;
+mod updater;
 
 use serde::Serialize;
 
@@ -99,11 +100,45 @@ fn receive_stop() {
     receive::stop()
 }
 
+/// Descarga el instalador de la nueva versión (con progreso en el evento "update-progress").
+#[tauri::command]
+async fn update_download(app: tauri::AppHandle, url: String, name: String, size: u64) -> Result<String, String> {
+    use tauri::Emitter;
+    tauri::async_runtime::spawn_blocking(move || {
+        updater::download(&url, &name, size, |done, total| {
+            let _ = app.emit("update-progress", serde_json::json!({ "done": done, "total": total }));
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Ejecuta el instalador descargado en silencio y cierra Titan TV para que pueda reemplazar los archivos.
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let p = path.clone();
+    tauri::async_runtime::spawn_blocking(move || updater::install(&p))
+        .await
+        .map_err(|e| e.to_string())??;
+    // El instalador (/R) vuelve a abrir la app al terminar; aquí se sale tras un instante.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        app.exit(0);
+    });
+    Ok(())
+}
+
+/// Último recurso: abre la página de la versión en el navegador.
+#[tauri::command]
+fn update_open(url: String) -> Result<(), String> {
+    updater::open_page(&url)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     proxy::start();
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![proxy_info, open_in_vlc, open_help, receive_start, receive_poll, receive_stop])
+        .invoke_handler(tauri::generate_handler![proxy_info, open_in_vlc, open_help, receive_start, receive_poll, receive_stop, update_download, update_install, update_open])
         .run(tauri::generate_context!())
         .expect("error al iniciar Titan TV");
 }

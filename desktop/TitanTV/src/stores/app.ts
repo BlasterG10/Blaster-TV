@@ -111,6 +111,14 @@ async function loadOne(src: Source, force: boolean): Promise<LoadResult> {
     } else {
       cat = await jellyfinCatalog(src);
     }
+    // Un catálogo vacío (error de red o tiempo agotado del panel) nunca pisa una copia buena en caché:
+    // se lanza el error y el bloque catch devuelve la última copia con un aviso.
+    if (!cat.live.length && !cat.movies.length && !cat.series.length) {
+      const prev = await idbGet<Catalog>(`catalog:${src.id}`).catch(() => undefined);
+      if (prev && (prev.live.length || prev.movies.length || prev.series.length)) {
+        throw new Error("El servidor devolvió un catálogo vacío");
+      }
+    }
     idbSet(`catalog:${src.id}`, cat).catch(() => {});
     return { catalog: cat, status: "ok" };
   } catch (e) {

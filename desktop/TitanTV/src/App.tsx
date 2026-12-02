@@ -5,6 +5,7 @@ import { AppLayout } from "@/components/layout/AppLayout";
 import { Player } from "@/components/media/Player";
 import { ParentalGate } from "@/components/ParentalGate";
 import { SplashIntro } from "@/components/SplashIntro";
+import { UpdateNotice } from "@/components/UpdateNotice";
 import { useApp } from "@/stores/app";
 import { installSpatialNav } from "@/lib/spatialNav";
 import { initNet } from "@/lib/net";
@@ -48,6 +49,7 @@ export default function App() {
       </Routes>
       <Player />
       <ParentalGate />
+      <UpdateNotice />
       <SplashIntro />
       <Toaster theme={theme} position="bottom-center" richColors offset={80} />
     </HashRouter>

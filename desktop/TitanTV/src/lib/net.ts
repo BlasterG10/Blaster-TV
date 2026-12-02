@@ -75,7 +75,7 @@ export async function httpFetch(url: string, init?: RequestInit & { opts?: Strea
   }
 }
 
-export async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
+export async function getJson<T>(url: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
   const r = await httpFetch(url, init);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return (await r.json()) as T;
@@ -89,3 +89,28 @@ export async function getText(url: string, init?: RequestInit & { timeoutMs?: nu
 
 /** Las imágenes no necesitan CORS para mostrarse; sólo se fuerza http→proxy en Android si hiciera falta. */
 export const img = (url?: string): string | undefined => (url && url.trim() ? url : undefined);
+
+const warmed = new Map<string, number>();
+const WARM_TTL = 45_000; // el pool del proxy conserva las conexiones inactivas 60 s
+
+/**
+ * Abre por adelantado la conexión (DNS + TCP + TLS) con el servidor de un canal a través del
+ * proxy local, para que al cambiar de canal el primer byte llegue antes. Una sola petición HEAD
+ * a la raíz del servidor; se repite como mucho cada 45 s por servidor y nunca falla en voz alta.
+ * Sólo en escritorio: en Android el reproductor nativo usa su propia red.
+ */
+export function prewarm(url?: string): void {
+  if (!url || !isTauri() || isAndroid()) return;
+  let origin: string;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return;
+    origin = u.origin;
+  } catch {
+    return;
+  }
+  const last = warmed.get(origin);
+  if (last && Date.now() - last < WARM_TTL) return;
+  warmed.set(origin, Date.now());
+  httpFetch(`${origin}/`, { method: "HEAD", timeoutMs: 4000 }).catch(() => {});
+}

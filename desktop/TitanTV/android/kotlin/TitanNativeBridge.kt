@@ -13,6 +13,7 @@ import java.lang.ref.WeakReference
 class TitanNativeBridge(activity: Activity, webView: WebView) {
     private val act = WeakReference(activity)
     private val web = WeakReference(webView)
+    private val updater = TitanUpdater(activity, webView)
 
     @Keep
     @JavascriptInterface
@@ -24,6 +25,15 @@ class TitanNativeBridge(activity: Activity, webView: WebView) {
     fun epg(index: Int, json: String) {
         TitanPlayerActivity.instance?.get()?.onEpg(index, json)
     }
+
+    // Actualizador integrado (lib/updater.ts): descarga el APK y lo instala con PackageInstaller.
+    @Keep
+    @JavascriptInterface
+    fun updateStart(url: String, size: Double): Boolean = updater.start(url, size.toLong())
+
+    @Keep
+    @JavascriptInterface
+    fun openUrl(url: String) = updater.openPage(url)
 
     @Keep
     @JavascriptInterface
