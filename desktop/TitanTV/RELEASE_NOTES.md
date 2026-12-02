@@ -1,3 +1,14 @@
+# Titan TV 2.0.14
+
+- **TV en vivo más rápida y sin esperas a ciegas (Fire TV / Android):**
+  - Antes, si un canal fallaba, el reproductor reintentaba en silencio hasta 6 veces, con esperas de 8 s para conectar y 15 s para leer. Por eso a veces tardaba 10 s o más, o no cargaba sin decir nada. Ahora un enlace que falla o se queda colgado (5 s sin video) se abandona enseguida.
+  - **Varios enlaces por canal:** primero `.ts`, después `.m3u8` y luego el mismo canal en otra calidad o categoría (p. ej. «ESPN HD», «ESPN FHD», «ESPN SD»), uno tras otro, sin abrir conexiones a la vez.
+  - **Medición:** el reproductor mide cuánto tarda cada canal en mostrar el video, lo enseña en la barra (⚡ 1,3 s · TS) y en la guía (verde < 2,5 s, amarillo < 5 s, rojo más lento), y recuerda el enlace ganador para entrar directo por él la próxima vez.
+  - **Arranque en baja calidad:** en canales HLS con varias calidades empieza por la más baja y, en cuanto sale la imagen, sube sola a la mejor que aguanta la conexión.
+  - Mientras carga muestra los segundos y qué enlace prueba; si nada funciona, dice el motivo (cuenta rechazada/vencida, demasiadas conexiones, el canal no existe, el servidor no responde, formato no compatible…).
+  - Al cambiar de canal se suelta ya la conexión anterior (muchas cuentas sólo admiten una) y se reutiliza el mismo reproductor, sin crearlo de nuevo cada vez.
+- URL estable para Downloader: https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk
+
 # Titan TV 2.0.13
 
 - **Reproductor nativo (Fire TV / Android) con barra de información y guía de canales**, como en Magis:

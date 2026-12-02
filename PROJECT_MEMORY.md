@@ -107,3 +107,13 @@
 - Mando: patch-android.cjs sólo añadía `onWebViewCreate` si encontraba WryActivity.kt, que Tauri genera durante la compilación; en CI no existe, así que el WebView nunca recibía foco. Además OK (DPAD_CENTER) se convertía en "Select" que no pulsaba botones. Ahora MainActivity se copia de `android/kotlin/` con override fijo de `onWebViewCreate`, búsqueda de respaldo del WebView y OK sin interceptar.
 - Velocidad: Magis Alpha usa Compose + Media3 ExoPlayer nativo. Titan Android abre ahora `TitanPlayerActivity` (Media3 1.5.1) vía `window.TitanNative.play(json)`; directo Xtream como .ts con fallback a .m3u8, búfer inicial 0,8 s.
 - Workflow: push a `codex/titan-tv-v2.0.3` compila sin publicar; las etiquetas publican.
+
+## 22. Titan TV 2.0.14 – arranque rápido de TV en vivo – 2026-12-02
+- Problema reportado en 2.0.13: algunos canales tardaban 5–10 s o no cargaban, sin decir por qué.
+- Causa: `DefaultLoadErrorHandlingPolicy` reintenta 3–6 veces en silencio (6 en TS progresivo en directo), con 8 s de conexión y 15 s de lectura por intento.
+- `TitanPlayerActivity.kt`: en directo, política `fastFail` (un reintento de red y error HTTP fatal); 4 s de conexión y 8 s de lectura; vigilante que pasa al siguiente enlace si en 5 s (o 1,5× lo medido, máximo 12 s) no hay video; un solo ExoPlayer reutilizado; `stop()` al cambiar de canal para soltar la conexión; tipo MP2T indicado en `.ts`; DNS precalentado.
+- Enlaces: el ganador anterior → formato preferido del servidor (.ts/.m3u8) → hasta 3 alternos con el mismo nombre normalizado (`channelKey` en `Player.tsx`, campo `alt` del JSON). Se prueban de uno en uno (no en paralelo, por el límite de conexiones de las cuentas Xtream).
+- Mediciones en SharedPreferences `titan_player`: `b:<url>` enlace ganador, `t:<url>` ms hasta READY, `f:<host>` formato preferido. Se muestran en la barra y la guía.
+- HLS con varias calidades: `setForceLowestBitrate(true)` al preparar y se libera 1,2 s después de READY; `AdaptiveTrackSelection` sube a los 2 s. Los flujos `.ts` de Xtream tienen una sola calidad, así que ahí no aplica.
+- Mensajes de error con causa (HTTP 401/403/404/458/509/5xx, tiempo agotado, sin red, formato no compatible).
+- Verificación: `tsc` y `npm run build` correctos; Kotlin y APK compilados en GitHub Actions. No medido en hardware real.

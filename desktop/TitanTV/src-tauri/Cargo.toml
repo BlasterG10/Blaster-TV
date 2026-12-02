@@ -1,6 +1,6 @@
 [package]
 name = "titan-tv"
-version = "2.0.13"
+version = "2.0.14"
 description = "Titan TV — reproductor IPTV para Windows y Android"
 authors = ["Alberson"]
 edition = "2021"

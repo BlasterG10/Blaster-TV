@@ -172,6 +172,51 @@ function nativePlayer(): TitanNativeApi | null {
   return n && typeof n.play === "function" ? n : null;
 }
 
+// Nombre de canal sin marcas de calidad ni adornos: "ESPN FHD", "ESPN ᴴᴰ" y "ESPN (SD)"
+// quedan en "espn", así el reproductor puede probar otro enlace del mismo canal.
+// Los números se conservan ("ESPN 2" ≠ "ESPN") y también "+1" (canal con retraso).
+const QUALITY = /\b(u?f?hd|uhd|sd|hq|lq|4k|8k|hevc|h\.?26[45]|x26[45]|\d{3,4}[pi]|\d{2}\s?fps|backup|alt(erno)?|op(cion|ción)?\s?\d|raw|vip|multi\s?audio)\b/g;
+export function channelKey(title: string): string {
+  const t = title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[ᴴᴰʜᴅꜰꜱ⁴ᴷ]+/g, " ")
+    .toLowerCase()
+    .replace(/\+\s?1\b/g, " plus1 ")
+    .replace(/[\[\](){}|]/g, " ")
+    .replace(QUALITY, " ")
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return t;
+}
+
+function alternatesFor(list: MediaItem[]): Map<string, { t: string; u: string }[]> {
+  const out = new Map<string, { t: string; u: string }[]>();
+  const all = useApp.getState().catalog?.live ?? [];
+  if (!all.length) return out;
+  const wanted = new Map<string, MediaItem[]>();
+  for (const q of list) {
+    if (q.type !== "live" || !q.url) continue;
+    const k = channelKey(q.title);
+    if (k.replace(/[^a-z0-9]/g, "").length >= 3) wanted.set(k, []);
+  }
+  if (!wanted.size) return out;
+  for (const c of all) {
+    if (!c.url) continue;
+    const bucket = wanted.get(channelKey(c.title));
+    if (bucket && bucket.length < 8) bucket.push(c);
+  }
+  for (const q of list) {
+    if (q.type !== "live" || !q.url) continue;
+    const bucket = wanted.get(channelKey(q.title));
+    if (!bucket) continue;
+    const alts = bucket.filter((c) => c.key !== q.key && c.url !== q.url).slice(0, 3).map((c) => ({ t: c.title, u: c.url! }));
+    if (alts.length) out.set(q.key, alts);
+  }
+  return out;
+}
+
 function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) {
   useEffect(() => {
     const native = nativePlayer();
@@ -187,6 +232,12 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
       idx -= from;
     }
     const resume = useApp.getState().history.find((h) => h.item.key === item.key)?.position ?? 0;
+    let alts = new Map<string, { t: string; u: string }[]>();
+    try {
+      alts = alternatesFor(list);
+    } catch (e) {
+      console.error("[Titan] enlaces alternos", e);
+    }
     const payload = {
       index: idx,
       start: item.type === "live" ? 0 : Math.round(resume * 1000),
@@ -199,6 +250,7 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
           ref: q.referer ?? "",
           live: q.type === "live",
           g: q.group ?? "",
+          ...(alts.has(q.key) ? { alt: alts.get(q.key) } : {}),
           ...(nn.now || nn.next ? { epg: { now: toNative(nn.now), next: toNative(nn.next) } } : {}),
         };
       }),

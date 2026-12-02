@@ -1,6 +1,7 @@
 package __PKG__
 
 import android.app.Activity
+import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -30,18 +31,29 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.json.JSONObject
+import java.io.FileNotFoundException
 import java.lang.ref.WeakReference
+import java.net.InetAddress
+import java.net.SocketTimeoutException
+import java.net.URI
+import java.net.UnknownHostException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -49,6 +61,10 @@ import java.util.Locale
 // Reproductor nativo de Titan TV para Android / Fire TV (Media3 ExoPlayer).
 // Arranca los canales como Magis: el directo Xtream se pide como flujo .ts continuo
 // (sin esperar listas ni segmentos HLS) y el búfer inicial es corto.
+// 2.0.14: cada canal prueba sus enlaces (.ts, .m3u8 y canales iguales en otra calidad o
+// categoría) uno tras otro con tiempos cortos, mide cuánto tarda en salir el video y recuerda
+// el enlace más rápido para entrar directo la próxima vez. Si nada funciona dice por qué.
+// En HLS con varias calidades arranca en la más baja y sube sola en cuanto hay imagen.
 // Directo: barra de información abajo (canal, programa actual/siguiente, progreso, hora)
 // y guía de canales a la izquierda (OK o ←). Películas/series: barra de reproducción de Media3.
 @OptIn(UnstableApi::class)
@@ -59,7 +75,9 @@ class TitanPlayerActivity : Activity() {
         @JvmStatic var instance: WeakReference<TitanPlayerActivity>? = null
     }
 
-    private data class Entry(val title: String, val url: String, val ua: String?, val ref: String?, val live: Boolean, val group: String?)
+    private data class Alt(val title: String, val url: String)
+    private data class Entry(val title: String, val url: String, val ua: String?, val ref: String?, val live: Boolean, val group: String?, val alts: List<Alt>)
+    private data class Cand(val url: String, val label: String)
     private class Prog(val title: String, val start: Long, val end: Long)
     private class Epg(val now: Prog?, val next: Prog?)
 
@@ -84,10 +102,41 @@ class TitanPlayerActivity : Activity() {
     private lateinit var status: TextView
     private val adapter = GuideAdapter()
     private val ui = Handler(Looper.getMainLooper())
-    private var candidates: List<String> = emptyList()
+    private var candidates: List<Cand> = emptyList()
     private var attempt = 0
     private var retried = false
     private var reported = false
+    private var loadStart = 0L
+    private var attemptStart = 0L
+    private var ready = false
+    private var lastReason = ""
+    private val stats = HashMap<Int, String>()
+    private lateinit var prefs: SharedPreferences
+    private lateinit var barStat: TextView
+    private lateinit var trackSelector: DefaultTrackSelector
+    // Vigila el canal mientras carga: muestra los segundos y, si un enlace se queda colgado,
+    // pasa al siguiente sin esperar a que el servidor dé error.
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (ready || isFinishing) return
+            val now = System.currentTimeMillis()
+            val total = (now - loadStart) / 1000.0
+            val inAttempt = now - attemptStart
+            if (cur().live && attempt + 1 < candidates.size && inAttempt >= stallLimit()) {
+                lastReason = "El enlace no envió video en ${inAttempt / 1000} s"
+                attempt++
+                prepare(0L)
+                return
+            }
+            if (now - loadStart >= 1_500) {
+                val which = if (candidates.size > 1) "\nEnlace ${attempt + 1} de ${candidates.size} · ${candidates[attempt].label}" else ""
+                val slow = if (total >= 15 && attempt + 1 >= candidates.size) "\nEl servidor está respondiendo muy lento" else ""
+                status.text = "Cargando… " + String.format(Locale.US, "%.0f s", total) + which + slow
+                status.visibility = View.VISIBLE
+            }
+            ui.postDelayed(this, 500)
+        }
+    }
     private val clock = SimpleDateFormat("h:mm a", Locale.getDefault())
     private val hideBar = Runnable { bar.visibility = View.GONE }
     private val hideGuide = Runnable { closeGuide() }
@@ -121,13 +170,23 @@ class TitanPlayerActivity : Activity() {
                 val e = arr.getJSONObject(i)
                 val u = e.optString("u")
                 if (u.isEmpty()) continue
-                items.add(Entry(e.optString("t"), u, e.optString("ua").ifEmpty { null }, e.optString("ref").ifEmpty { null }, e.optBoolean("live"), e.optString("g").ifEmpty { null }))
+                val alts = ArrayList<Alt>()
+                e.optJSONArray("alt")?.let { a ->
+                    for (j in 0 until a.length()) {
+                        val ao = a.optJSONObject(j) ?: continue
+                        val au = ao.optString("u")
+                        if (au.isNotEmpty() && au != u) alts.add(Alt(ao.optString("t"), au))
+                    }
+                }
+                items.add(Entry(e.optString("t"), u, e.optString("ua").ifEmpty { null }, e.optString("ref").ifEmpty { null }, e.optBoolean("live"), e.optString("g").ifEmpty { null }, alts))
                 e.optJSONObject("epg")?.let { epg[items.size - 1] = parseEpg(it) }
             }
             index = o.optInt("index", 0).coerceIn(0, maxOf(0, items.size - 1))
             startMs = o.optLong("start", 0L)
         } catch (_: Exception) { }
         if (items.isEmpty()) { finish(); return }
+        prefs = getSharedPreferences("titan_player", MODE_PRIVATE)
+        warmDns()
 
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
@@ -151,6 +210,7 @@ class TitanPlayerActivity : Activity() {
         root.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
         setContentView(root)
+        player = buildPlayer().also { view.player = it }
         load(startMs)
         ui.post(tickBar)
     }
@@ -183,11 +243,13 @@ class TitanPlayerActivity : Activity() {
             )).apply { setId(0, android.R.id.background); setId(1, android.R.id.progress) }
         }
         barNext = text(15f, Color.parseColor("#9FB4CC"))
+        barStat = text(13f, Color.parseColor("#66F0D2"))
         mid.addView(barTitle)
         mid.addView(barGroup)
         mid.addView(barNow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(8) })
         mid.addView(barProgress, LinearLayout.LayoutParams(-1, dpi(5)).apply { topMargin = dpi(6); bottomMargin = dpi(6) })
         mid.addView(barNext)
+        mid.addView(barStat)
         bar.addView(mid, LinearLayout.LayoutParams(0, -2, 1f))
 
         barClock = text(26f, Color.WHITE, true)
@@ -219,6 +281,9 @@ class TitanPlayerActivity : Activity() {
         val next = g?.next
         barNext.text = if (next != null) "DESPUÉS  " + clock.format(Date(next.start)) + "   " + next.title else ""
         barNext.visibility = if (next != null) View.VISIBLE else View.GONE
+        val st = stats[index]
+        barStat.text = st ?: ""
+        barStat.visibility = if (st.isNullOrEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun showBar(ms: Long = 5_000) {
@@ -259,7 +324,18 @@ class TitanPlayerActivity : Activity() {
             val now = epg[position]?.now
             sub.text = now?.title ?: (e.group ?: "")
             sub.visibility = if (sub.text.isNullOrEmpty()) View.GONE else View.VISIBLE
-            playing.visibility = if (position == index) View.VISIBLE else View.INVISIBLE
+            if (position == index) {
+                playing.text = "▶"
+                playing.setTextColor(Color.parseColor("#66F0D2"))
+                playing.visibility = View.VISIBLE
+            } else {
+                val ms = measured(e.url)
+                if (ms > 0) {
+                    playing.text = String.format(Locale.US, "%.1f s", ms / 1000.0)
+                    playing.setTextColor(if (ms < 2_500) Color.parseColor("#66F0D2") else if (ms < 5_000) Color.parseColor("#F5C542") else Color.parseColor("#FF6B6B"))
+                    playing.visibility = View.VISIBLE
+                } else playing.visibility = View.INVISIBLE
+            }
             name.setTextColor(if (position == index) Color.parseColor("#66F0D2") else Color.WHITE)
             return row
         }
@@ -333,6 +409,7 @@ class TitanPlayerActivity : Activity() {
         index = pos
         adapter.notifyDataSetChanged()
         status.visibility = View.GONE
+        player?.stop()
         ui.removeCallbacks(zap)
         load(0L)
         poke()
@@ -368,22 +445,40 @@ class TitanPlayerActivity : Activity() {
     // ---------------- Reproducción ----------------
     private fun cur() = items[index]
 
-    private fun buildPlayer(e: Entry): ExoPlayer {
+    private fun buildPlayer(): ExoPlayer {
         // Búfer corto para arrancar rápido (como Magis) y amplio una vez en marcha para no cortarse.
         val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 800, 2_000)
+            .setBufferDurationsMs(15_000, 50_000, 500, 2_000)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
+        // HLS con varias calidades: se empieza en la más baja (sale imagen antes) y en cuanto hay
+        // video se libera para que suba sola a la mejor que aguante la conexión.
+        val meter = DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(500_000L).build()
+        trackSelector = DefaultTrackSelector(this, AdaptiveTrackSelection.Factory(2_000, 25_000, 25_000, 0.75f))
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
-        val p = ExoPlayer.Builder(this, renderers).setLoadControl(load).build()
+        val p = ExoPlayer.Builder(this, renderers)
+            .setLoadControl(load)
+            .setBandwidthMeter(meter)
+            .setTrackSelector(trackSelector)
+            .build()
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) { status.visibility = View.GONE; retried = false }
-                if (state == Player.STATE_ENDED && !e.live) next(1)
+                if (state == Player.STATE_READY) onReady()
+                if (state == Player.STATE_ENDED && items.isNotEmpty() && !cur().live) next(1)
             }
             override fun onPlayerError(error: PlaybackException) = onError(error)
         })
         return p
+    }
+
+    // Directo: un error de red no se reintenta 3–6 veces en silencio (eso era lo que dejaba
+    // un canal 10, 20, 40 s "cargando"); se pasa enseguida al siguiente enlace.
+    private val fastFail = object : DefaultLoadErrorHandlingPolicy(1) {
+        override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+            if (info.exception is HttpDataSource.InvalidResponseCodeException) return C.TIME_UNSET
+            if (info.exception is FileNotFoundException) return C.TIME_UNSET
+            return if (info.errorCount > 1) C.TIME_UNSET else 300L
+        }
     }
 
     private fun source(url: String, e: Entry): MediaSource {
@@ -392,27 +487,68 @@ class TitanPlayerActivity : Activity() {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(e.ua ?: "VLC/3.0.20 LibVLC/3.0.20")
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(8_000)
-            .setReadTimeoutMs(15_000)
+            .setConnectTimeoutMs(if (e.live) 4_000 else 8_000)
+            .setReadTimeoutMs(if (e.live) 8_000 else 15_000)
             .setDefaultRequestProperties(headers)
         val path = url.substringBefore('?').lowercase()
-        return if (path.contains(".m3u8")) {
-            HlsMediaSource.Factory(http).setAllowChunklessPreparation(true)
-                .createMediaSource(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
+        return if (path.endsWith(".m3u8") || path.contains(".m3u8")) {
+            val f = HlsMediaSource.Factory(http).setAllowChunklessPreparation(true)
+            if (e.live) f.setLoadErrorHandlingPolicy(fastFail)
+            f.createMediaSource(MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build())
         } else {
             val ex = DefaultExtractorsFactory().setTsExtractorFlags(
                 DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
             )
-            ProgressiveMediaSource.Factory(http, ex).createMediaSource(MediaItem.fromUri(url))
+            val f = ProgressiveMediaSource.Factory(http, ex)
+            if (e.live) f.setLoadErrorHandlingPolicy(fastFail)
+            // Con el tipo ya indicado no se pierde tiempo adivinando el formato del flujo.
+            val mi = if (path.endsWith(".ts")) MediaItem.Builder().setUri(url).setMimeType(MimeTypes.VIDEO_MP2T).build() else MediaItem.fromUri(url)
+            f.createMediaSource(mi)
         }
     }
 
-    private fun candidatesFor(e: Entry): List<String> {
-        val path = e.url.substringBefore('?')
-        if (e.live && Regex("/live/[^/]+/[^/]+/\\d+\\.m3u8$", RegexOption.IGNORE_CASE).containsMatchIn(path)) {
-            return listOf(e.url.replace(Regex("\\.m3u8(\\?|$)", RegexOption.IGNORE_CASE), ".ts$1"), e.url)
+    private fun host(url: String): String = try { URI(url).host ?: "" } catch (_: Exception) { "" }
+    private fun fmtOf(url: String): String {
+        val p = url.substringBefore('?').lowercase()
+        return if (p.contains(".m3u8")) "HLS" else if (p.endsWith(".ts")) "TS" else "directo"
+    }
+    private fun measured(url: String): Long = if (::prefs.isInitialized) prefs.getLong("t:$url", 0L) else 0L
+
+    // Enlaces del canal: el que ganó la última vez primero; después el formato que mejor
+    // funciona en ese servidor (.ts o .m3u8); y al final el mismo canal en otra calidad o
+    // categoría (p. ej. "ESPN HD" ↔ "ESPN FHD" ↔ "ESPN SD").
+    private fun candidatesFor(e: Entry): List<Cand> {
+        if (!e.live) return listOf(Cand(e.url, fmtOf(e.url)))
+        val out = LinkedHashMap<String, Cand>()
+        fun variants(url: String): List<String> {
+            val path = url.substringBefore('?')
+            val xt = Regex("/live/[^/]+/[^/]+/\\d+\\.(m3u8|ts)$", RegexOption.IGNORE_CASE)
+            if (!xt.containsMatchIn(path)) return listOf(url)
+            val ts = url.replace(Regex("\\.m3u8(\\?|$)", RegexOption.IGNORE_CASE), ".ts$1")
+            val hls = url.replace(Regex("\\.ts(\\?|$)", RegexOption.IGNORE_CASE), ".m3u8$1")
+            return if (prefs.getString("f:" + host(url), "TS") == "HLS") listOf(hls, ts) else listOf(ts, hls)
         }
-        return listOf(e.url)
+        prefs.getString("b:" + e.url, null)?.let { best ->
+            out[best] = Cand(best, if (e.alts.any { best.startsWith(it.url.substringBeforeLast('.')) }) "enlace alterno" else fmtOf(best))
+        }
+        for (v in variants(e.url)) if (!out.containsKey(v)) out[v] = Cand(v, fmtOf(v))
+        for (a in e.alts.take(3)) {
+            val v = variants(a.url).first()
+            if (!out.containsKey(v)) out[v] = Cand(v, "alterno: " + a.title)
+        }
+        return out.values.take(6)
+    }
+
+    // Tiempo que se le da a un enlace antes de pasar al siguiente. Si el canal ya se midió
+    // y suele tardar más, se le da ese margen para no abandonarlo justo antes de que entre.
+    private fun stallLimit(): Long {
+        val prev = measured(cur().url)
+        return maxOf(5_000L, minOf(12_000L, (prev * 3) / 2))
+    }
+
+    private fun warmDns() {
+        val hosts = items.map { host(it.url) }.filter { it.isNotEmpty() }.distinct().take(4)
+        Thread { for (h in hosts) try { InetAddress.getAllByName(h) } catch (_: Exception) { } }.start()
     }
 
     private fun load(positionMs: Long) {
@@ -420,22 +556,80 @@ class TitanPlayerActivity : Activity() {
         candidates = candidatesFor(e)
         attempt = 0
         retried = false
+        lastReason = ""
+        loadStart = System.currentTimeMillis()
         if (e.live) showBar() else bar.visibility = View.GONE
         prepare(positionMs)
     }
 
     private fun prepare(positionMs: Long) {
         val e = cur()
-        player?.release()
-        val p = buildPlayer(e)
-        player = p
-        view.player = p
+        val p = player ?: buildPlayer().also { player = it; view.player = it }
+        ready = false
+        attemptStart = System.currentTimeMillis()
         view.useController = !e.live
-        p.setMediaSource(source(candidates[attempt], e))
+        // Empieza en la calidad más baja; onReady() la libera.
+        trackSelector.setParameters(trackSelector.buildUponParameters().setForceLowestBitrate(e.live))
+        p.setMediaSource(source(candidates[attempt].url, e))
         if (positionMs > 0 && !e.live) p.seekTo(positionMs)
         p.playWhenReady = true
         p.prepare()
         if (!e.live) view.showController()
+        ui.removeCallbacks(watchdog)
+        ui.postDelayed(watchdog, 500)
+    }
+
+    private fun onReady() {
+        status.visibility = View.GONE
+        retried = false
+        if (ready) return
+        ready = true
+        ui.removeCallbacks(watchdog)
+        val e = cur()
+        if (!e.live) return
+        ui.postDelayed({ if (ready) trackSelector.setParameters(trackSelector.buildUponParameters().setForceLowestBitrate(false)) }, 1_200)
+        val ms = System.currentTimeMillis() - loadStart
+        val c = candidates.getOrNull(attempt) ?: return
+        // Se guarda el enlace ganador y el tiempo: la próxima vez se entra directo por ahí.
+        prefs.edit()
+            .putString("b:" + e.url, c.url)
+            .putLong("t:" + e.url, ms)
+            .putString("f:" + host(c.url), fmtOf(c.url))
+            .apply()
+        stats[index] = "⚡ " + String.format(Locale.US, "%.1f s", ms / 1000.0) + " · " + c.label + if (attempt > 0) "  (enlace ${attempt + 1})" else ""
+        if (bar.visibility == View.VISIBLE) fillBar()
+    }
+
+    private fun reasonFor(err: PlaybackException): String {
+        var c: Throwable? = err.cause
+        var depth = 0
+        while (c != null && depth < 6) {
+            when (c) {
+                is HttpDataSource.InvalidResponseCodeException -> return when (val code = c.responseCode) {
+                    401, 403 -> "El servidor rechazó el canal (HTTP $code): cuenta vencida, sin permiso o con demasiadas conexiones abiertas"
+                    404, 410 -> "El canal no existe en el servidor (HTTP $code)"
+                    429, 458, 509 -> "El servidor limita las conexiones (HTTP $code); cierra Titan en otros equipos"
+                    in 500..599 -> "El servidor falló (HTTP $code)"
+                    else -> "El servidor respondió HTTP $code"
+                }
+                is UnknownHostException -> return "No se encontró el servidor: revisa el internet del equipo"
+                is SocketTimeoutException -> return "El servidor no respondió a tiempo"
+            }
+            c = c.cause; depth++
+        }
+        return when (err.errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "El servidor no respondió a tiempo"
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "No hay conexión con el servidor"
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "El servidor rechazó el canal"
+            PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED -> "El equipo bloqueó la conexión HTTP"
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "El canal respondió pero no envía video válido"
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES -> "Este equipo no puede decodificar el formato del canal"
+            else -> "Error " + err.errorCodeName
+        }
     }
 
     private fun onError(err: PlaybackException) {
@@ -443,16 +637,25 @@ class TitanPlayerActivity : Activity() {
         if (err.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
             p.seekToDefaultPosition(); p.prepare(); return
         }
+        ui.removeCallbacks(watchdog)
+        lastReason = reasonFor(err)
+        // Si se cae a mitad de verlo, el cronómetro empieza de nuevo para no medir de más.
+        if (ready) loadStart = System.currentTimeMillis()
         if (attempt + 1 < candidates.size) { attempt++; prepare(0L); return }
-        if (!retried) {
+        val e = cur()
+        // Se cayó cuando ya se estaba viendo: reconectar una vez sin molestar.
+        if (!retried && (ready || !e.live)) {
             retried = true
             status.text = "Reconectando…"
             status.visibility = View.VISIBLE
-            val pos = if (cur().live) 0L else p.currentPosition
-            ui.postDelayed({ if (!isFinishing) { attempt = 0; prepare(pos) } }, 1_500)
+            val pos = if (e.live) 0L else p.currentPosition
+            ui.postDelayed({ if (!isFinishing) { attempt = 0; loadStart = System.currentTimeMillis(); prepare(pos) } }, 800)
             return
         }
-        status.text = "No se pudo reproducir este contenido.\n" + err.errorCodeName + "\n↑/↓ cambia de canal · OK abre la guía · Atrás vuelve"
+        // Un enlace que falló deja de ser el preferido.
+        prefs.edit().remove("b:" + e.url).apply()
+        val tried = if (candidates.size > 1) "\nSe probaron ${candidates.size} enlaces del canal." else ""
+        status.text = "No se pudo reproducir este canal.\n" + lastReason + tried + "\n↑/↓ cambia de canal · OK abre la guía · Atrás vuelve"
         status.visibility = View.VISIBLE
     }
 
@@ -460,10 +663,13 @@ class TitanPlayerActivity : Activity() {
         if (items.size < 2) return
         index = (index + step + items.size) % items.size
         status.visibility = View.GONE
+        // Se suelta ya la conexión del canal anterior: muchos servidores sólo permiten una.
+        ui.removeCallbacks(watchdog)
+        player?.stop()
         showBar()
         // Al pulsar varias veces seguidas sólo se carga el último canal elegido.
         ui.removeCallbacks(zap)
-        ui.postDelayed(zap, 450)
+        ui.postDelayed(zap, 350)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
