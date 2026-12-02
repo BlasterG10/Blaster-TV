@@ -39,6 +39,8 @@ export const PlayerGuide = forwardRef<HTMLInputElement, { current: MediaItem; qu
     // se pide la EPG corta de Xtream, 4 a la vez y sólo de lo que se ve en la lista.
     const [shortMap, setShortMap] = useState<Map<string, EpgProgram[]>>(() => new Map());
     const visible = useRef(new Set<string>());
+    const pending = useRef(new Map<string, EpgProgram[]>());
+    const flushTimer = useRef(0);
     const byKey = useRef(new Map<string, MediaItem>());
     byKey.current = new Map(shown.map((i) => [i.key, i]));
     const epgIndexRef = useRef(epgIndex);
@@ -60,7 +62,22 @@ export const PlayerGuide = forwardRef<HTMLInputElement, { current: MediaItem; qu
             if (!it || it.type !== "live" || !it.rawId) continue;
             if (it.epgId && epgIndexRef.current?.get(it.epgId.toLowerCase())?.length) continue;
             const hit = cachedShortEpg(it);
-            const put = (progs: EpgProgram[]) => progs.length && setShortMap((m) => (m.has(key) ? m : new Map(m).set(key, progs)));
+            // Los resultados se agrupan (cada 400 ms como máximo) para no repintar toda la lista por cada canal.
+            const put = (progs: EpgProgram[]) => {
+              if (!progs.length) return;
+              pending.current.set(key, progs);
+              if (flushTimer.current) return;
+              flushTimer.current = window.setTimeout(() => {
+                flushTimer.current = 0;
+                const batch = pending.current;
+                pending.current = new Map();
+                setShortMap((m) => {
+                  const next = new Map(m);
+                  for (const [k, v] of batch) if (!next.has(k)) next.set(k, v);
+                  return next.size === m.size ? m : next;
+                });
+              }, 400);
+            };
             if (hit) put(hit);
             else fetchShortEpg(it, () => visible.current.has(key)).then(put);
           }
@@ -68,7 +85,17 @@ export const PlayerGuide = forwardRef<HTMLInputElement, { current: MediaItem; qu
         { root: listRef.current, rootMargin: "120px 0px" },
       );
       setObserver(io);
-      return () => io.disconnect();
+      return () => {
+        io.disconnect();
+        window.clearTimeout(flushTimer.current);
+      };
+    }, []);
+
+    // Si el catálogo aún no está cargado, se carga ahora (mientras tanto la lista usa la cola actual).
+    useEffect(() => {
+      const st = useApp.getState();
+      if (!st.catalog && current.type === "live") st.loadCatalog().catch(() => {});
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
     useEffect(() => {
       prewarm(current.url);

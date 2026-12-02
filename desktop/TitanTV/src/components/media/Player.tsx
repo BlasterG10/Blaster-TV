@@ -323,6 +323,7 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
     // Fuentes sin EPG corta (M3U con XMLTV): la guía completa se procesa en un Worker y, al estar
     // lista, se envían al reproductor los canales cercanos al que se está viendo.
     let unsub: (() => void) | undefined;
+    let fullTimer = 0;
     const needsFull = list.some((q) => q.type === "live" && useApp.getState().sources.find((x) => x.id === q.sourceId)?.kind !== "xtream");
     if (needsFull) {
       const cat = useApp.getState().catalog;
@@ -336,7 +337,8 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
       unsub = useEpg.subscribe((st, prev) => {
         if (st.index && st.index !== prev.index) sendWindow();
       });
-      useEpg.getState().ensure(urls);
+      // Con el canal ya en marcha (no compite con el arranque del reproductor nativo).
+      fullTimer = window.setTimeout(() => useEpg.getState().ensure(urls), 3000);
     }
     const w = window as unknown as { __titanNativeClosed?: (i: number, pos: number, dur: number) => void };
     w.__titanNativeClosed = (i, pos, dur) => {
@@ -344,6 +346,7 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
       ew.__titanEpg = undefined;
       closed = true;
       unsub?.();
+      window.clearTimeout(fullTimer);
       const st = useApp.getState();
       const last = list[i] ?? item;
       if (last.type === "live") st.recordHistory(last);
@@ -365,6 +368,7 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
     return () => {
       closed = true;
       unsub?.();
+      window.clearTimeout(fullTimer);
     };
   }, [item, queue]);
   return <div className="fixed inset-0 z-50 bg-black" />;
@@ -453,9 +457,14 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
   // y se calienta la conexión con el servidor para que cambiar de canal arranque antes.
   useEffect(() => {
     if (!guideOpen || !isLive) return;
-    const cat = useApp.getState().catalog;
-    useEpg.getState().ensure([cat?.epgUrl, ...(cat?.epgUrls ?? [])]);
     prewarm(item.url);
+    // La lista de canales sale al instante; la guía (secundaria) empieza un momento después, ya con
+    // la lista pintada, para que nunca retrase ni entrecorte la apertura.
+    const t = window.setTimeout(() => {
+      const cat = useApp.getState().catalog;
+      useEpg.getState().ensure([cat?.epgUrl, ...(cat?.epgUrls ?? [])]);
+    }, 1200);
+    return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [guideOpen, isLive]);
 
