@@ -145,3 +145,9 @@
 - Puente `TitanNative.prewarm(url, ua)`. `net.ts prewarm()` lo usa en Android. `ChannelRow` llama a `prewarm` al recibir el foco o pasar el ratón.
 - `Player.tsx`: índice de `channelKey` cacheado por array de catálogo (`channelIndex`); `warmChannelIndex()` se llama desde `LivePage` en tiempo libre.
 - Sigue pendiente comparar con el código de MagisTV Alpha (`Desktop\MagisTVAlpha`): el permiso de la carpeta no se concedió (dos intentos).
+
+## 27. Titan TV 2.0.19 – motor como MagisTV Alpha – 2026-12-02
+- Se leyó `Desktop\MagisTVAlpha\app\src\lite\...\player\EnginePlayer.kt` (Media3 1.4.1, Compose). Usa los mismos enlaces que Titan (`/live/u/p/id.ts` y luego `.m3u8`, recuerda el formato por canal), un ExoPlayer reutilizado entre canales, `DefaultHttpDataSource` con UA `MagisTV/1.0 (Android)` (10 s / 20 s), `LoadControl(8000, 40000, 1500, 3000)`, `DefaultBandwidthMeter` inicial 15 Mbit/s, `AdaptiveTrackSelection(4000, 20000, 20000, 0.85)` con viewport físico y adaptación mixta, `AudioAttributes(USAGE_MEDIA, MOVIE)`, 7 s antes del siguiente enlace, 3 reconexiones y vigilante de atasco a los 12 s. El cambio de canal es inmediato (sin espera).
+- Titan 2.0.19 copia eso: `newPlayer()` en el companion con la configuración de Magis (sin `forceLowestBitrate`); `stallLimit` mínimo 7 s; `next()` carga al momento (300 ms de espera sólo si hay pulsaciones a menos de 400 ms); reproductor de reserva (`spare`) creado por `TitanNativeBridge` 3 s después de abrir la app y guardado en `onDestroy` (se libera a los 10 min sin uso); UA por defecto `MagisTV/1.0 (Android)` (`TitanNet.DEFAULT_UA`).
+- Incluye lo de 2.0.18 (que no llegó a publicarse).
+- `Desktop\titan-tv` es una copia local vieja (30 nov): el trabajo vivo está en la rama `codex/titan-tv-v2.0.3`.

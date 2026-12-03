@@ -1,6 +1,9 @@
 package __PKG__
 
 import android.app.Activity
+import androidx.media3.common.AudioAttributes
+import android.os.SystemClock
+import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.Typeface
@@ -74,7 +77,74 @@ class TitanPlayerActivity : Activity() {
         @JvmStatic var pending: String? = null
         @JvmStatic var web: WeakReference<WebView>? = null
         @JvmStatic var instance: WeakReference<TitanPlayerActivity>? = null
+
+        // 2.0.19 – motor como MagisTV Alpha: Magis mantiene siempre su reproductor creado; Titan lo
+        // construía de nuevo cada vez que se abría un canal desde la lista. Ahora queda uno de
+        // reserva ya creado (se prepara al abrir la app y se guarda al cerrar el reproductor).
+        private var spare: ExoPlayer? = null
+        private val mainUi = Handler(Looper.getMainLooper())
+        private val dropSpare = Runnable { spare?.release(); spare = null }
+
+        @JvmStatic fun warmSpare(ctx: Context) {
+            if (spare != null) return
+            try { spare = newPlayer(ctx.applicationContext, false) } catch (_: Exception) { }
+        }
+
+        private fun takeSpare(): ExoPlayer? {
+            val s = spare
+            spare = null
+            mainUi.removeCallbacks(dropSpare)
+            return s
+        }
+
+        private fun keepSpare(p: ExoPlayer) {
+            try {
+                p.stop()
+                p.clearMediaItems()
+                p.volume = 1f
+            } catch (_: Exception) { p.release(); return }
+            spare?.release()
+            spare = p
+            mainUi.removeCallbacks(dropSpare)
+            mainUi.postDelayed(dropSpare, 10 * 60_000L)
+        }
+
+        // Misma configuración que el motor Lite (Media3) de MagisTV Alpha.
+        fun newPlayer(ctx: Context, preload: Boolean): ExoPlayer {
+            val load = if (preload) DefaultLoadControl.Builder()
+                .setBufferDurationsMs(3_000, 20_000, 1_500, 3_000)
+                .setTargetBufferBytes(12 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build()
+            else DefaultLoadControl.Builder()
+                // Igual que Magis: arranca con 1,5 s en el búfer y no se corta en conexiones inestables.
+                .setBufferDurationsMs(8_000, 40_000, 1_500, 3_000)
+                .build()
+            // Igual que Magis: se supone buena conexión (15 Mbit/s) para empezar en buena calidad,
+            // sube rápido y sólo baja si el búfer peligra; el video se limita a la resolución de la TV.
+            val meter = DefaultBandwidthMeter.Builder(ctx).setInitialBitrateEstimate(15_000_000L).build()
+            val selector = DefaultTrackSelector(ctx, AdaptiveTrackSelection.Factory(4_000, 20_000, 20_000, 0.85f))
+            selector.setParameters(
+                selector.buildUponParameters()
+                    .setViewportSizeToPhysicalDisplaySize(ctx, true)
+                    .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                    .setAllowVideoNonSeamlessAdaptiveness(true)
+            )
+            return ExoPlayer.Builder(ctx, DefaultRenderersFactory(ctx).setEnableDecoderFallback(true))
+                .setAudioAttributes(
+                    AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                    !preload,
+                )
+                .setLoadControl(load)
+                .setBandwidthMeter(meter)
+                .setTrackSelector(selector)
+                .build()
+        }
     }
+
+    private val listeners = HashMap<ExoPlayer, Player.Listener>()
+    private val smallBuffer = HashSet<ExoPlayer>()
+    private var lastPress = 0L
 
     private data class Alt(val title: String, val url: String)
     private data class Entry(val title: String, val url: String, val ua: String?, val ref: String?, val live: Boolean, val group: String?, val alts: List<Alt>)
@@ -235,7 +305,7 @@ class TitanPlayerActivity : Activity() {
         root.addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
 
         setContentView(root)
-        player = buildPlayer().also { view.player = it }
+        player = (takeSpare()?.let { attach(it) } ?: buildPlayer()).also { view.player = it }
         load(startMs)
         ui.post(tickBar)
     }
@@ -473,28 +543,13 @@ class TitanPlayerActivity : Activity() {
     private fun cur() = items[index]
 
     private fun buildPlayer(preload: Boolean = false): ExoPlayer {
-        // Búfer corto para arrancar rápido (como Magis) y amplio una vez en marcha para no cortarse.
-        // Las precargas guardan poco (20 s / 12 MB) para no gastar memoria del Fire TV.
-        val load = if (preload) DefaultLoadControl.Builder()
-            .setBufferDurationsMs(3_000, 20_000, 500, 2_000)
-            .setTargetBufferBytes(12 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(false)
-            .build()
-        else DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 500, 2_000)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
-        // HLS con varias calidades: se empieza en la más baja (sale imagen antes) y en cuanto hay
-        // video se libera para que suba sola a la mejor que aguante la conexión.
-        val meter = DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(500_000L).build()
-        val selector = DefaultTrackSelector(this, AdaptiveTrackSelection.Factory(2_000, 25_000, 25_000, 0.75f))
-        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true)
-        val p = ExoPlayer.Builder(this, renderers)
-            .setLoadControl(load)
-            .setBandwidthMeter(meter)
-            .setTrackSelector(selector)
-            .build()
-        p.addListener(object : Player.Listener {
+        val p = newPlayer(applicationContext, preload)
+        if (preload) smallBuffer.add(p)
+        return attach(p)
+    }
+
+    private fun attach(p: ExoPlayer): ExoPlayer {
+        val l = object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 if (p !== player) {
                     if (state == Player.STATE_READY) pre.values.firstOrNull { it.p === p }?.ready = true
@@ -507,8 +562,16 @@ class TitanPlayerActivity : Activity() {
                 if (p !== player) { onPreloadError(p, error); return }
                 onError(error)
             }
-        })
+        }
+        p.addListener(l)
+        listeners[p] = l
         return p
+    }
+
+    private fun dispose(p: ExoPlayer) {
+        listeners.remove(p)
+        smallBuffer.remove(p)
+        p.release()
     }
 
     // Directo: un error de red no se reintenta 3–6 veces en silencio (eso era lo que dejaba
@@ -604,7 +667,7 @@ class TitanPlayerActivity : Activity() {
     // y suele tardar más, se le da ese margen para no abandonarlo justo antes de que entre.
     private fun stallLimit(): Long {
         val prev = measured(cur().url)
-        return maxOf(5_000L, minOf(12_000L, (prev * 3) / 2))
+        return maxOf(7_000L, minOf(12_000L, (prev * 3) / 2))
     }
 
     private fun warmDns() {
@@ -634,8 +697,6 @@ class TitanPlayerActivity : Activity() {
         ready = false
         attemptStart = System.currentTimeMillis()
         view.useController = !e.live
-        // Empieza en la calidad más baja; onReady() la libera.
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setForceLowestBitrate(e.live).build()
         p.volume = 1f
         fromPreload = false
         p.setMediaSource(source(candidates[attempt].url, e, candidates[attempt].ua))
@@ -664,8 +725,6 @@ class TitanPlayerActivity : Activity() {
             }
             return
         }
-        val mp = player
-        ui.postDelayed({ if (ready && mp != null && mp === player) mp.trackSelectionParameters = mp.trackSelectionParameters.buildUpon().setForceLowestBitrate(false).build() }, 1_200)
         // Con el canal ya en pantalla se precargan el anterior y el siguiente.
         ui.removeCallbacks(preTick)
         ui.postDelayed(preTick, 700)
@@ -779,7 +838,7 @@ class TitanPlayerActivity : Activity() {
         !prefs.getBoolean("nopre", false) && !prefs.getBoolean("nopre:" + host(cur().url), false)
 
     private fun releasePre(i: Int) {
-        pre.remove(i)?.p?.release()
+        pre.remove(i)?.p?.let { dispose(it) }
     }
 
     private fun clearPreloads() {
@@ -801,7 +860,6 @@ class TitanPlayerActivity : Activity() {
             val c = candidatesFor(e).first()
             val p = buildPlayer(preload = true)
             p.volume = 0f
-            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setForceLowestBitrate(true).build()
             pre[i] = Pre(i, p, c.url, c.label, now)
             p.setMediaSource(source(c.url, e))
             p.playWhenReady = false
@@ -810,7 +868,7 @@ class TitanPlayerActivity : Activity() {
     }
 
     private fun onPreloadError(p: ExoPlayer, err: PlaybackException) {
-        val pr = pre.values.firstOrNull { it.p === p } ?: run { p.release(); return }
+        val pr = pre.values.firstOrNull { it.p === p } ?: run { dispose(p); return }
         releasePre(pr.idx)
         if (isLimitError(err)) {
             // La cuenta no admite más conexiones: no precargar en este servidor.
@@ -836,7 +894,7 @@ class TitanPlayerActivity : Activity() {
                 old.volume = 0f
                 releasePre(oldIdx)
                 pre[oldIdx] = Pre(oldIdx, old, oldCand.url, oldCand.label, System.currentTimeMillis()).also { it.ready = true }
-            } else old.release()
+            } else dispose(old)
         }
         index = target
         val e = cur()
@@ -877,8 +935,13 @@ class TitanPlayerActivity : Activity() {
         player?.stop()
         showBar()
         // Al pulsar varias veces seguidas sólo se carga el último canal elegido.
+        // Como Magis: el canal se abre en cuanto pulsas. Sólo si pulsas varias veces muy seguidas
+        // se espera un momento para no abrir cada canal por el que pasas.
+        val now = SystemClock.uptimeMillis()
+        val rapid = now - lastPress < 400
+        lastPress = now
         ui.removeCallbacks(zap)
-        ui.postDelayed(zap, 350)
+        if (rapid) ui.postDelayed(zap, 300) else load(0L)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -962,8 +1025,14 @@ class TitanPlayerActivity : Activity() {
         report()
         ui.removeCallbacksAndMessages(null)
         for (k in pre.keys.toList()) releasePre(k)
-        player?.release()
+        player?.let { p ->
+            listeners.remove(p)?.let { p.removeListener(it) }
+            view.player = null
+            // El reproductor queda creado para el próximo canal que abras.
+            if (p in smallBuffer) dispose(p) else keepSpare(p)
+        }
         player = null
+        for (p in listeners.keys.toList()) dispose(p)
         if (instance?.get() === this) instance = null
         super.onDestroy()
     }

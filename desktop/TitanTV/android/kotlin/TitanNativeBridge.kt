@@ -15,6 +15,12 @@ class TitanNativeBridge(activity: Activity, webView: WebView) {
     private val web = WeakReference(webView)
     private val updater = TitanUpdater(activity, webView)
 
+    init {
+        // El reproductor queda creado de antemano, como en MagisTV Alpha (2.0.19).
+        val app = activity.applicationContext
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ TitanPlayerActivity.warmSpare(app) }, 3_000)
+    }
+
     @Keep
     @JavascriptInterface
     fun version(): Int = 1

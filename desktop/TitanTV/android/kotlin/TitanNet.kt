@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit
 // (sin repetir DNS ni el saludo TCP en cada canal), y siguen abiertas al cerrar y volver a
 // abrir el reproductor. Antes cada canal abría su conexión desde cero.
 object TitanNet {
-    const val DEFAULT_UA = "VLC/3.0.20 LibVLC/3.0.20"
+    // La misma identificación que MagisTV Alpha, que funciona rápido con los servidores del usuario.
+    const val DEFAULT_UA = "MagisTV/1.0 (Android)"
 
     private val pool = ConnectionPool(10, 5, TimeUnit.MINUTES)
 

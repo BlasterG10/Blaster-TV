@@ -1,3 +1,15 @@
+# Titan TV 2.0.19
+
+- **Motor de reproducción igual que MagisTV Alpha (Fire TV / Android):** se revisó el código de Magis y se copiaron las diferencias que lo hacían más rápido.
+  - **Cambio de canal al instante:** antes Titan esperaba 350 ms en cada pulsación de ↑/↓. Ahora el canal se abre en cuanto pulsas, como en Magis. Solo si pulsas varias veces muy seguidas espera un momento para no abrir cada canal por el que pasas.
+  - **Reproductor ya creado:** Magis mantiene su reproductor siempre listo; Titan lo construía de nuevo cada vez que abrías un canal desde la lista. Ahora hay uno preparado desde que abres la app, y se guarda al salir del reproductor para el siguiente canal.
+  - **Misma configuración que Magis:** búfer de arranque de 1,5 s y hasta 40 s en marcha (menos cortes), calidad inicial alta limitada a la resolución de la TV, identificación «MagisTV/1.0», y 7 s antes de probar el otro formato (.ts ↔ .m3u8).
+- **Conexiones reutilizadas:** un solo cliente HTTP compartido. El canal, las precargas y el siguiente canal aprovechan la conexión ya abierta con el servidor.
+- **Conexión lista desde la lista de canales:** al pasar con el mando por un canal se deja abierta la conexión con su servidor, sin abrir el canal ni gastar conexiones de la cuenta.
+- **Apertura más rápida:** los enlaces alternos del canal se preparan una sola vez mientras ves la lista, no cada vez que abres un canal.
+- Mantiene la precarga del canal anterior y el siguiente, los reintentos ante rechazos del servidor y el actualizador integrado.
+- URL estable para Downloader: https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk
+
 # Titan TV 2.0.18
 
 - **Conexiones reutilizadas (Fire TV / Android):** el reproductor usa ahora un solo cliente HTTP compartido (OkHttp). El canal, las precargas y el siguiente canal aprovechan la conexión ya abierta con el servidor, sin repetir la búsqueda DNS ni el saludo TCP cada vez. La conexión sigue abierta al salir del reproductor y volver a entrar.
