@@ -218,25 +218,49 @@ export function channelKey(title: string): string {
   return t;
 }
 
+// Índice nombre-normalizado → canales, calculado una sola vez por catálogo (2.0.18).
+// Antes se recorría todo el catálogo con expresiones regulares cada vez que se abría un canal,
+// lo que en el Fire TV retrasaba la apertura del reproductor.
+let keyIndex: { src: MediaItem[]; map: Map<string, MediaItem[]> } | null = null;
+function channelIndex(all: MediaItem[]): Map<string, MediaItem[]> {
+  if (keyIndex?.src === all) return keyIndex.map;
+  const map = new Map<string, MediaItem[]>();
+  for (const c of all) {
+    if (!c.url) continue;
+    const k = channelKey(c.title);
+    if (k.replace(/[^a-z0-9]/g, "").length < 3) continue;
+    const b = map.get(k);
+    if (!b) map.set(k, [c]);
+    else if (b.length < 8) b.push(c);
+  }
+  keyIndex = { src: all, map };
+  return map;
+}
+
+/** Prepara el índice de canales en un momento tranquilo, antes de abrir el primer canal. */
+export function warmChannelIndex(): void {
+  const all = useApp.getState().catalog?.live;
+  if (!all?.length || keyIndex?.src === all) return;
+  const run = () => {
+    try {
+      channelIndex(all);
+    } catch {
+      /* se calculará al abrir */
+    }
+  };
+  const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void }).requestIdleCallback;
+  if (ric) ric(run, { timeout: 4000 });
+  else window.setTimeout(run, 1500);
+}
+
 function alternatesFor(list: MediaItem[]): Map<string, { t: string; u: string }[]> {
   const out = new Map<string, { t: string; u: string }[]>();
   const all = useApp.getState().catalog?.live ?? [];
   if (!all.length) return out;
-  const wanted = new Map<string, MediaItem[]>();
+  const index = channelIndex(all);
   for (const q of list) {
     if (q.type !== "live" || !q.url) continue;
-    const k = channelKey(q.title);
-    if (k.replace(/[^a-z0-9]/g, "").length >= 3) wanted.set(k, []);
-  }
-  if (!wanted.size) return out;
-  for (const c of all) {
-    if (!c.url) continue;
-    const bucket = wanted.get(channelKey(c.title));
-    if (bucket && bucket.length < 8) bucket.push(c);
-  }
-  for (const q of list) {
-    if (q.type !== "live" || !q.url) continue;
-    const bucket = wanted.get(channelKey(q.title));
+    const bucket = index.get(channelKey(q.title));
     if (!bucket) continue;
     const alts = bucket.filter((c) => c.key !== q.key && c.url !== q.url).slice(0, 3).map((c) => ({ t: c.title, u: c.url! }));
     if (alts.length) out.set(q.key, alts);

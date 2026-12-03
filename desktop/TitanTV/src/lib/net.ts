@@ -99,8 +99,19 @@ const WARM_TTL = 45_000; // el pool del proxy conserva las conexiones inactivas 
  * a la raíz del servidor; se repite como mucho cada 45 s por servidor y nunca falla en voz alta.
  * Sólo en escritorio: en Android el reproductor nativo usa su propia red.
  */
-export function prewarm(url?: string): void {
-  if (!url || !isTauri() || isAndroid()) return;
+export function prewarm(url?: string, ua?: string): void {
+  if (!url) return;
+  // Android / Fire TV (2.0.18): el reproductor nativo tiene su propio cliente HTTP compartido;
+  // se le pide que deje abierta la conexión con el servidor del canal.
+  if (isAndroid()) {
+    try {
+      (window as unknown as { TitanNative?: { prewarm?: (u: string, ua: string) => void } }).TitanNative?.prewarm?.(url, ua ?? "");
+    } catch {
+      /* puente no disponible */
+    }
+    return;
+  }
+  if (!isTauri()) return;
   let origin: string;
   try {
     const u = new URL(url);

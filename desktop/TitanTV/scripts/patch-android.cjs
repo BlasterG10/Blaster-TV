@@ -97,6 +97,13 @@ if (fs.existsSync(gradle)) {
     fs.writeFileSync(gradle, g);
     console.log("build.gradle.kts: reproductor nativo Media3 añadido.");
   }
+  // 2.0.18: red compartida (OkHttp) para reutilizar conexiones entre canales.
+  g = fs.readFileSync(gradle, "utf8");
+  if (!g.includes("media3-datasource-okhttp")) {
+    g = g.replace(/\ndependencies\s*\{/, `\ndependencies {\n    implementation("androidx.media3:media3-datasource-okhttp:1.5.1")`);
+    fs.writeFileSync(gradle, g);
+    console.log("build.gradle.kts: OkHttp para el reproductor añadido.");
+  }
 }
 const proguard = path.join(__dirname, "..", "src-tauri", "gen", "android", "app", "proguard-rules.pro");
 {
@@ -125,7 +132,7 @@ if (!mainKt) {
 }
 const pkg = (fs.readFileSync(mainKt, "utf8").match(/^package\s+([\w.]+)/m) || [])[1] || "com.titantv.app";
 const tplDir = path.join(__dirname, "..", "android", "kotlin");
-for (const f of ["MainActivity.kt", "TitanNativeBridge.kt", "TitanPlayerActivity.kt", "TitanUpdater.kt"]) {
+for (const f of ["MainActivity.kt", "TitanNativeBridge.kt", "TitanPlayerActivity.kt", "TitanUpdater.kt", "TitanNet.kt"]) {
   const src = fs.readFileSync(path.join(tplDir, f), "utf8").replace(/__PKG__/g, pkg);
   fs.writeFileSync(path.join(path.dirname(mainKt), f), src);
 }

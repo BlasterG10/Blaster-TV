@@ -7,6 +7,7 @@ import { countGroups, makeGrouper, type GroupMode } from "@/lib/grouping";
 import { PageHeader } from "@/components/layout/AppLayout";
 import { CatalogGate } from "@/components/media/CatalogGate";
 import { ChannelRow, EmptyState } from "@/components/media/Cards";
+import { warmChannelIndex } from "@/components/media/Player";
 import { useIncremental } from "@/hooks/useIncremental";
 import { cn, norm } from "@/lib/utils";
 import type { MediaItem } from "@/lib/types";
@@ -33,6 +34,10 @@ function Live() {
   const mode: GroupMode = "category";
   const [cat, setCat] = useState<string>(() => sessionStorage.getItem("titan.liveCat") || ALL);
   const [filter, setFilter] = useState("");
+  const liveAll = useApp((s) => s.catalog?.live);
+
+  // 2.0.18: el índice de canales alternos se prepara mientras miras la lista, no al abrir el canal.
+  useEffect(() => warmChannelIndex(), [liveAll]);
 
   useEffect(() => {
     // La guía se descarga en segundo plano la primera vez que se abre TV en vivo, pero sólo cuando

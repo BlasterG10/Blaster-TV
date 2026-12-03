@@ -32,6 +32,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -523,11 +524,9 @@ class TitanPlayerActivity : Activity() {
     private fun source(url: String, e: Entry, uaOverride: String? = null): MediaSource {
         val headers = HashMap<String, String>()
         e.ref?.let { headers["Referer"] = it }
-        val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(uaOverride ?: e.ua ?: "VLC/3.0.20 LibVLC/3.0.20")
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(if (e.live) 4_000 else 8_000)
-            .setReadTimeoutMs(if (e.live) 8_000 else 15_000)
+        // Cliente compartido (TitanNet): reutiliza conexiones ya abiertas con el servidor.
+        val http = OkHttpDataSource.Factory(if (e.live) TitanNet.live else TitanNet.vod)
+            .setUserAgent(uaOverride ?: e.ua ?: TitanNet.DEFAULT_UA)
             .setDefaultRequestProperties(headers)
         val path = url.substringBefore('?').lowercase()
         return if (path.endsWith(".m3u8") || path.contains(".m3u8")) {
@@ -611,6 +610,8 @@ class TitanPlayerActivity : Activity() {
     private fun warmDns() {
         val hosts = items.map { host(it.url) }.filter { it.isNotEmpty() }.distinct().take(4)
         Thread { for (h in hosts) try { InetAddress.getAllByName(h) } catch (_: Exception) { } }.start()
+        // Conexión ya abierta con el servidor del canal elegido y de sus vecinos.
+        for (k in listOf(index, index + 1, index - 1)) items.getOrNull(k)?.let { TitanNet.prewarm(it.url, it.ua) }
     }
 
     private fun load(positionMs: Long) {

@@ -137,3 +137,11 @@
 - Actualizador (`lib/updater.ts`, `stores/update.ts`, `UpdateNotice.tsx`, `src-tauri/src/updater.rs`, `android/kotlin/TitanUpdater.kt`): consulta `releases` de GitHub (etiquetas `titan-tv-v*`, ETag, cada 6 h); Windows ejecuta el NSIS con `/S /UPDATE /R`; Android instala con PackageInstaller (`REQUEST_INSTALL_PACKAGES`). La app, `com.titantv.app` y la clave `titan-release.jks` no cambian. Nombres de asset esperados: `Titan.TV_<versión>_x64-setup.exe` y `app-universal-release.apk`.
 - Versión 2.0.17 en `package.json`, `tauri.conf.json`, `Cargo.toml` y `Cargo.lock`; notas en `releases/2.0.17.md` y `RELEASE_NOTES.md`. La versión Android (versionCode/versionName) la deriva Tauri de `tauri.conf.json`.
 - Verificación: `tsc` y `vite build` correctos; `updater.rs` probado aparte (descarga real) y Kotlin compilado contra android.jar API 33. No medido en hardware real; la instalación silenciosa y PackageInstaller no se probaron en dispositivo.
+
+## 26. Titan TV 2.0.18 – red compartida y apertura más rápida – 2026-12-02
+- Continúa lo de Grok (2.0.16/2.0.17, PR #3) a petición del usuario: «continúa y optimiza todo».
+- `android/kotlin/TitanNet.kt` (nuevo, copiado por `patch-android.cjs`): un `OkHttpClient` por proceso con `ConnectionPool(10, 5 min)`; clientes `live` (4 s / 8 s) y `vod` (8 s / 15 s); `prewarm(url, ua)` hace HEAD a la raíz del servidor, como mucho cada 45 s por origen.
+- `TitanPlayerActivity.source()` usa `OkHttpDataSource.Factory(TitanNet.live|vod)` en lugar de `DefaultHttpDataSource`. Dependencia `androidx.media3:media3-datasource-okhttp:1.5.1`, añadida por `patch-android.cjs` con su propia comprobación.
+- Puente `TitanNative.prewarm(url, ua)`. `net.ts prewarm()` lo usa en Android. `ChannelRow` llama a `prewarm` al recibir el foco o pasar el ratón.
+- `Player.tsx`: índice de `channelKey` cacheado por array de catálogo (`channelIndex`); `warmChannelIndex()` se llama desde `LivePage` en tiempo libre.
+- Sigue pendiente comparar con el código de MagisTV Alpha (`Desktop\MagisTVAlpha`): el permiso de la carpeta no se concedió (dos intentos).

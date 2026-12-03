@@ -35,6 +35,11 @@ class TitanNativeBridge(activity: Activity, webView: WebView) {
     @JavascriptInterface
     fun openUrl(url: String) = updater.openPage(url)
 
+    // Al pasar por un canal en la lista se deja abierta la conexión con su servidor (2.0.18).
+    @Keep
+    @JavascriptInterface
+    fun prewarm(url: String, ua: String) = TitanNet.prewarm(url, ua)
+
     @Keep
     @JavascriptInterface
     fun play(json: String): Boolean {

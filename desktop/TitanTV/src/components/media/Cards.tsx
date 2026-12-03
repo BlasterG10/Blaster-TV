@@ -3,6 +3,7 @@ import { Film, Play, Star, Tv } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { EpgProgram, MediaItem } from "@/lib/types";
 import { fmtTime } from "@/lib/epg";
+import { prewarm } from "@/lib/net";
 
 export function Poster({ src, title, className, icon: Icon = Film }: { src?: string; title: string; className?: string; icon?: React.ComponentType<{ className?: string }> }) {
   const [failed, setFailed] = useState(false);
@@ -82,6 +83,8 @@ export const ChannelRow = memo(function ChannelRow({
       data-nav-key={item.key}
       data-nav-active={active || undefined}
       onClick={() => onPlay(item)}
+      onFocus={() => prewarm(item.url, item.ua)}
+      onMouseEnter={() => prewarm(item.url, item.ua)}
       className={cn(
         "flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition-colors",
         active ? "bg-accent text-accent-foreground" : "hover:bg-hover focus-visible:bg-hover",
