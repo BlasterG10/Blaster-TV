@@ -58,6 +58,11 @@ class TitanIcon(private val kind: String, color: Int) : Drawable() {
                 val p = Path().apply { moveTo(16f, 12f); lineTo(21f, 15f); lineTo(16f, 18f); close() }
                 c.drawPath(p, stroke)
             }
+            "subs" -> {
+                c.drawRoundRect(RectF(3f, 5f, 21f, 19f), 2f, 2f, stroke)
+                line(7f, 15f, 11f, 15f); line(15f, 15f, 17f, 15f)
+                line(7f, 11f, 9f, 11f); line(13f, 11f, 17f, 11f)
+            }
             "fit" -> {
                 c.drawRoundRect(RectF(2f, 4f, 22f, 20f), 2f, 2f, stroke)
                 line(12f, 9f, 12f, 12f, 17f, 12f)

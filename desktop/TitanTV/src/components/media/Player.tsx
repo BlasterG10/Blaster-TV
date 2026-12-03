@@ -3,6 +3,7 @@ import Hls from "hls.js";
 import mpegts from "mpegts.js";
 import {
   ArrowLeft,
+  Captions,
   ListVideo,
   Proportions,
   ChevronDown,
@@ -31,7 +32,8 @@ import { xtreamShortEpg } from "@/lib/xtream";
 import { fetchShortEpg } from "@/lib/shortEpg";
 import type { EpgProgram, MediaItem, XtreamSource } from "@/lib/types";
 import { cn, errMsg, fmtDuration } from "@/lib/utils";
-import { PlayerGuide } from "./PlayerPanels";
+import { PlayerGuide, TrackMenu } from "./PlayerPanels";
+import { applyRemembered, readTracks, setAudio, setSub, type TrackState } from "@/lib/tracks";
 import { fitLabel, nextFit, videoStyle } from "@/lib/screenFit";
 import { captureFocus, focusEl } from "@/lib/spatialNav";
 
@@ -445,6 +447,12 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
   const [fullscreen, setFullscreen] = useState(false);
   const [shortEpg, setShortEpg] = useState<EpgProgram[]>([]);
   const [menu, setMenu] = useState<"tracks" | "group" | null>(null);
+  const [tracks, setTracks] = useState<TrackState>({ audio: [], audioSel: -1, subs: [], subSel: -1 });
+  const refreshTracks = useCallback(() => setTracks(readTracks(hlsRef.current, videoRef.current)), []);
+  const openTracks = useCallback(() => {
+    refreshTracks();
+    setMenu("tracks");
+  }, [refreshTracks]);
   const guideSearch = useRef<HTMLInputElement>(null);
   const fit = useApp((s) => s.settings.videoFit);
   const setSettings = useApp((s) => s.setSettings);
@@ -634,6 +642,12 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
         hlsRef.current = hls;
         let mediaRecoveries = 0;
         hls.on(Hls.Events.MANIFEST_PARSED, onReady);
+        if (!isLive) {
+          // 2.0.23: idioma de audio / subtítulos elegido la última vez.
+          const remember = () => applyRemembered(hls, v);
+          hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, remember);
+          hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, remember);
+        }
         hls.on(Hls.Events.ERROR, (_e, data) => {
           if (!data.fatal) return;
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
@@ -760,7 +774,10 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
       }],
       ["durationchange", () => setDuration(isFinite(v.duration) ? v.duration : 0)],
       ["resize", () => setVsize({ w: v.videoWidth, h: v.videoHeight })],
-      ["loadedmetadata", () => setVsize({ w: v.videoWidth, h: v.videoHeight })],
+      ["loadedmetadata", () => {
+        setVsize({ w: v.videoWidth, h: v.videoHeight });
+        if (!isLive && !hlsRef.current) applyRemembered(null, v);
+      }],
       ["volumechange", () => setMuted(v.muted)],
       ["error", () => {
         const c = v.error?.code;
@@ -927,6 +944,7 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
       if (k === "F11" || k === "f" || k === "F") return stop(), toggleFs();
       if (k === "g" || k === "G" || k === "Guide" || k === "Menu" || k === "ContextMenu") return stop(), setGuideOpen(!guideOpen);
       if (k === "a" || k === "A") return stop(), cycleFit(), poke();
+      if (!isLive && !guideOpen && !menu && (k === "s" || k === "S" || k === "Subtitle" || k === "ClosedCaptionToggle" || k === "AudioTrack")) return stop(), openTracks(), poke();
 
       if (k === "Enter" || k === "Select" || k === "NumpadEnter" || k === "Center") {
         const focused = document.activeElement;
@@ -945,7 +963,7 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
       if (!controls) {
         stop();
         if (k === "ArrowUp") isLive && zap(prevItem);
-        else if (k === "ArrowDown") isLive && zap(nextItem);
+        else if (k === "ArrowDown") isLive ? zap(nextItem) : openTracks();
         else if (k === "ArrowLeft") isLive ? setGuideOpen(true) : seek(-15);
         else if (k === "ArrowRight") !isLive && seek(30);
         else if (k === "Enter" || k === "Select" || k === "NumpadEnter" || k === "Center") isLive ? setGuideOpen(true) : togglePlay();
@@ -1158,6 +1176,11 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
                 <ListVideo />
               </CtrlBtn>
             )}
+            {!isLive && (
+              <CtrlBtn label="Audio y subtítulos (S)" onClick={openTracks}>
+                <Captions />
+              </CtrlBtn>
+            )}
             <CtrlBtn label={`Ajustar pantalla: ${fitLabel(fit)} (A)`} onClick={cycleFit}>
               <Proportions />
             </CtrlBtn>
@@ -1172,6 +1195,22 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
           )}
         </div>
       </div>
+      {menu === "tracks" && !isLive && (
+        <TrackMenu
+          {...tracks}
+          onAudio={(id) => {
+            setAudio(hlsRef.current, videoRef.current, id);
+            setMenu(null);
+            setTimeout(refreshTracks, 300);
+          }}
+          onSub={(id) => {
+            setSub(hlsRef.current, videoRef.current, id);
+            setMenu(null);
+            setTimeout(refreshTracks, 300);
+          }}
+          onClose={() => setMenu(null)}
+        />
+      )}
       {guideOpen && (
         <PlayerGuide
           ref={guideSearch}

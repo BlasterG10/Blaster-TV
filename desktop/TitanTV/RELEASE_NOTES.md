@@ -1,3 +1,16 @@
+# Titan TV 2.0.23
+
+- **Flechas para cambiar de temporada:** en la ficha de una serie (también la que se abre desde el reproductor) hay ahora una flecha **‹** y otra **›** a los lados de las temporadas, y debajo dice «Temporada X de N · Y capítulos». Ya no hay que ir botón por botón.
+- **Audio y subtítulos en películas y series:** si el contenido trae varios audios (español, inglés…) o subtítulos incluidos, ahora se ven todos con sus detalles —idioma, formato (Dolby Digital, AAC, SRT…), canales (Estéreo, 5.1), calidad— y se elige cuál usar. También muestra la resolución y el formato del video.
+  - **Fire TV:** con los controles ocultos pulsa **↓** en el mando (o la tecla CC si la tiene); o con los controles a la vista, el botón **Audio y subtítulos** de arriba.
+  - **Tablet / teléfono:** toca la pantalla y toca **Audio y subtítulos**.
+  - **Windows:** botón de subtítulos en la barra, tecla **S** o **↓**.
+  - Arriba, junto al nombre, sale qué audio y qué subtítulos estás usando.
+  - Lo que elijas se recuerda: el siguiente capítulo o película arranca con el mismo idioma de audio y de subtítulos (o con los subtítulos apagados).
+  - Subtítulos más legibles en la TV: blancos con borde negro y un poco más grandes.
+  - TV en vivo no cambia.
+- URL estable para Downloader: https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk
+
 # Titan TV 2.0.22
 
 - **Del reproductor a la ficha de la serie o película:** mientras ves un capítulo o una película, toca su nombre (arriba, junto a los controles) y se abre su ficha con la sinopsis, **todas las temporadas y capítulos** y el botón de favoritos. En series se abre directamente en la temporada que estabas viendo, así puedes elegir otro capítulo u otra temporada.

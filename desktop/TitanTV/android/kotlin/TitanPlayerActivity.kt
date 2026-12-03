@@ -28,6 +28,11 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.SubtitleView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -195,6 +200,8 @@ class TitanPlayerActivity : Activity() {
     private lateinit var vodTop: LinearLayout
     private lateinit var vodTitle: TextView
     private lateinit var vodSub: TextView
+    private lateinit var vodTracks: TextView
+    private var tracksDialog: android.app.AlertDialog? = null
     private val logos = HashMap<String, android.graphics.Bitmap?>()
     private var fromPreload = false
 
@@ -300,6 +307,13 @@ class TitanPlayerActivity : Activity() {
         view.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
         view.keepScreenOn = true
         view.controllerShowTimeoutMs = 4_000
+        // 2.0.23: subtítulos legibles en la TV (blancos, con borde negro y un poco más grandes)
+        // y botón de subtítulos de Media3 visible cuando el contenido los trae.
+        view.subtitleView?.apply {
+            setStyle(CaptionStyleCompat(Color.WHITE, Color.argb(90, 0, 0, 0), Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, Typeface.DEFAULT_BOLD))
+            setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.15f)
+        }
+        view.setShowSubtitleButton(true)
         root.addView(view, FrameLayout.LayoutParams(-1, -1))
 
         buildBar(root)
@@ -382,10 +396,35 @@ class TitanPlayerActivity : Activity() {
         }
         vodTitle = text(20f, Color.WHITE, true)
         vodSub = text(13f, Color.argb(153, 255, 255, 255))
+        vodTracks = text(13f, Color.argb(200, 255, 255, 255))
         col.addView(vodTitle)
         col.addView(vodSub)
+        col.addView(vodTracks)
         col.addView(text(13f, Color.parseColor("#A8C7FA"), true).apply { tag = "cta" })
         vodTop.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dpi(6) })
+        // 2.0.23: botón «Audio y subtítulos» (también con ↓ en el mando o la tecla CC).
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            setPadding(dpi(14), dpi(8), dpi(16), dpi(8))
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), rounded(Color.parseColor("#A8C7FA"), 22f))
+                addState(intArrayOf(android.R.attr.state_pressed), rounded(Color.parseColor("#A8C7FA"), 22f))
+                addState(intArrayOf(), rounded(Color.argb(70, 255, 255, 255), 22f))
+            }
+            setOnClickListener { openTracks() }
+        }
+        val pillIcon = android.widget.ImageView(this).apply { setImageDrawable(TitanIcon("subs", Color.WHITE)) }
+        val pillText = text(14f, Color.WHITE, true).apply { text = "Audio y subtítulos" }
+        pill.setOnFocusChangeListener { _, f ->
+            val c = if (f) Color.parseColor("#003258") else Color.WHITE
+            pillIcon.setImageDrawable(TitanIcon("subs", c)); pillText.setTextColor(c)
+        }
+        pill.addView(pillIcon, LinearLayout.LayoutParams(dpi(22), dpi(22)).apply { rightMargin = dpi(8) })
+        pill.addView(pillText)
+        vodTop.addView(pill, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dpi(10) })
         root.addView(vodTop, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         vodTop.elevation = dp(8f)
         view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
@@ -402,7 +441,254 @@ class TitanPlayerActivity : Activity() {
         vodSub.text = if (isEp && e.season > 0) "Temporada ${e.season} · Episodio ${e.episode}" else ""
         vodSub.visibility = if (vodSub.text.isNullOrEmpty()) View.GONE else View.VISIBLE
         (vodTop.findViewWithTag<TextView>("cta"))?.text =
-            if (isEp) "Ver temporadas y capítulos ›   (Menú en el mando)" else "Ver información ›   (Menú en el mando)"
+            (if (isEp) "Ver temporadas y capítulos ›  (Menú)" else "Ver información ›  (Menú)") + "   ·   Audio y subtítulos (↓)"
+        vodTracks.text = trackSummary()
+        vodTracks.visibility = if (vodTracks.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+    }
+
+    // ---------------- Audio y subtítulos (2.0.23) ----------------
+    // Muchas películas y series de los servidores traen varias pistas de audio (español,
+    // inglés…) y subtítulos dentro del archivo. Aquí se ven todas con sus detalles (idioma,
+    // formato, canales, calidad) y se elige cuál usar. La elección se recuerda para lo próximo.
+    private class TrackRow(val type: Int, val group: Tracks.Group?, val idx: Int, val title: String, val detail: String,
+                           val selected: Boolean, val header: Boolean = false, val enabled: Boolean = true)
+
+    private fun langName(code: String?): String? {
+        if (code.isNullOrBlank() || code == C.LANGUAGE_UNDETERMINED) return null
+        return try {
+            val n = Locale.forLanguageTag(code).getDisplayLanguage(Locale("es"))
+            if (n.isNullOrBlank()) code else n.replaceFirstChar { it.uppercase() }
+        } catch (_: Exception) { code }
+    }
+
+    private fun codecName(f: Format): String? {
+        val m = if (f.sampleMimeType == MimeTypes.APPLICATION_MEDIA3_CUES) f.codecs else f.sampleMimeType
+        return when (m) {
+            null -> null
+            MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+            MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital Plus"
+            MimeTypes.AUDIO_AC4 -> "Dolby AC-4"
+            MimeTypes.AUDIO_TRUEHD -> "Dolby TrueHD"
+            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS -> "DTS"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            MimeTypes.AUDIO_MPEG, MimeTypes.AUDIO_MPEG_L2 -> "MP3"
+            MimeTypes.AUDIO_OPUS -> "Opus"
+            MimeTypes.AUDIO_VORBIS -> "Vorbis"
+            MimeTypes.AUDIO_FLAC -> "FLAC"
+            MimeTypes.TEXT_SSA -> "ASS/SSA"
+            MimeTypes.APPLICATION_SUBRIP -> "SRT"
+            MimeTypes.TEXT_VTT -> "WebVTT"
+            MimeTypes.APPLICATION_TTML -> "TTML"
+            MimeTypes.APPLICATION_PGS -> "PGS (imagen)"
+            MimeTypes.APPLICATION_DVBSUBS -> "DVB"
+            MimeTypes.APPLICATION_CEA608, MimeTypes.APPLICATION_CEA708 -> "Subtítulos de la emisión (CC)"
+            MimeTypes.VIDEO_H264 -> "H.264"
+            MimeTypes.VIDEO_H265 -> "H.265 / HEVC"
+            MimeTypes.VIDEO_AV1 -> "AV1"
+            MimeTypes.VIDEO_VP9 -> "VP9"
+            MimeTypes.VIDEO_MPEG2 -> "MPEG-2"
+            else -> m.substringAfter('/').removePrefix("x-").uppercase()
+        }
+    }
+
+    private fun channelsName(n: Int): String? = when {
+        n <= 0 || n == Format.NO_VALUE -> null
+        n == 1 -> "Mono"
+        n == 2 -> "Estéreo"
+        n == 6 -> "5.1"
+        n == 8 -> "7.1"
+        else -> "$n canales"
+    }
+
+    private fun trackTitle(f: Format, n: Int, type: Int): String {
+        val lang = langName(f.language)
+        val label = f.label?.trim()?.takeIf { it.isNotEmpty() }
+        return when {
+            label != null && lang != null && !label.contains(lang, true) -> "$label ($lang)"
+            label != null -> label
+            lang != null -> lang
+            else -> (if (type == C.TRACK_TYPE_AUDIO) "Audio " else "Subtítulo ") + n
+        }
+    }
+
+    private fun trackDetail(f: Format, supported: Boolean): String {
+        val parts = ArrayList<String>()
+        codecName(f)?.let { parts.add(it) }
+        channelsName(f.channelCount)?.let { parts.add(it) }
+        val br = if (f.bitrate > 0) f.bitrate else f.averageBitrate
+        if (br > 0) parts.add("${br / 1000} kbps")
+        if (f.sampleRate > 0) parts.add(String.format(Locale.US, "%.1f kHz", f.sampleRate / 1000.0).replace(".0 ", " "))
+        if (f.selectionFlags and C.SELECTION_FLAG_FORCED != 0) parts.add("Forzados")
+        if (f.roleFlags and (C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND or C.ROLE_FLAG_CAPTION) != 0) parts.add("Para sordos (SDH)")
+        if (f.roleFlags and C.ROLE_FLAG_DESCRIBES_VIDEO != 0) parts.add("Audiodescripción")
+        if (f.roleFlags and C.ROLE_FLAG_COMMENTARY != 0) parts.add("Comentarios")
+        if (f.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0) parts.add("Predeterminada")
+        if (!supported) parts.add("No compatible con este dispositivo")
+        return parts.joinToString(" · ")
+    }
+
+    private fun trackRows(): List<TrackRow> {
+        val p = player ?: return emptyList()
+        val rows = ArrayList<TrackRow>()
+        val groups = p.currentTracks.groups
+        p.videoFormat?.let { v ->
+            val res = if (v.width > 0 && v.height > 0) "${v.width}×${v.height}" else null
+            val fps = if (v.frameRate > 0) String.format(Locale.US, "%.0f fps", v.frameRate) else null
+            val txt = listOfNotNull(res, codecName(v), fps).joinToString(" · ")
+            if (txt.isNotEmpty()) {
+                rows.add(TrackRow(C.TRACK_TYPE_VIDEO, null, -1, "VIDEO", "", false, header = true))
+                rows.add(TrackRow(C.TRACK_TYPE_VIDEO, null, -1, txt, "", false, enabled = false))
+            }
+        }
+        for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT)) {
+            val audio = type == C.TRACK_TYPE_AUDIO
+            rows.add(TrackRow(type, null, -1, if (audio) "AUDIO" else "SUBTÍTULOS", "", false, header = true))
+            val found = ArrayList<TrackRow>()
+            var anySelected = false
+            var n = 0
+            for (g in groups) {
+                if (g.type != type) continue
+                for (i in 0 until g.length) {
+                    n++
+                    val f = g.getTrackFormat(i)
+                    val ok = g.isTrackSupported(i)
+                    val sel = g.isTrackSelected(i)
+                    if (sel) anySelected = true
+                    found.add(TrackRow(type, g, i, trackTitle(f, n, type), trackDetail(f, ok), sel, enabled = ok))
+                }
+            }
+            if (!audio) rows.add(TrackRow(type, null, -1, "Desactivados", "Sin subtítulos", !anySelected))
+            rows.addAll(found)
+            if (found.isEmpty()) rows.add(TrackRow(type, null, -1,
+                if (audio) "No se detectaron pistas de audio" else "Este contenido no trae subtítulos", "", false, enabled = false))
+            else if (audio && found.size == 1) rows.add(TrackRow(type, null, -1, "Este contenido trae un solo idioma de audio", "", false, enabled = false))
+        }
+        return rows
+    }
+
+    private fun trackSummary(): String {
+        val p = player ?: return ""
+        var audio: String? = null
+        var subs: String? = null
+        var nAudio = 0
+        var nSubs = 0
+        for (g in p.currentTracks.groups) for (i in 0 until g.length) {
+            val f = g.getTrackFormat(i)
+            if (g.type == C.TRACK_TYPE_AUDIO) {
+                nAudio++
+                if (g.isTrackSelected(i)) audio = listOfNotNull(trackTitle(f, nAudio, g.type), channelsName(f.channelCount)).joinToString(" ")
+            } else if (g.type == C.TRACK_TYPE_TEXT) {
+                nSubs++
+                if (g.isTrackSelected(i)) subs = trackTitle(f, nSubs, g.type)
+            }
+        }
+        if (nAudio == 0 && nSubs == 0) return ""
+        val a = audio?.let { "Audio: $it" + if (nAudio > 1) " ($nAudio idiomas)" else "" }
+        val s = if (nSubs == 0) "Sin subtítulos" else "Subtítulos: " + (subs ?: "desactivados") + " ($nSubs)"
+        return listOfNotNull(a, s).joinToString("   ·   ")
+    }
+
+    private fun openTracks() {
+        if (items.isEmpty() || cur().live || player == null) return
+        tracksDialog?.dismiss()
+        val rows = trackRows()
+        val accent = Color.parseColor("#A8C7FA")
+        val list = ListView(this).apply {
+            divider = null
+            selector = rounded(Color.argb(60, 168, 199, 250), 14f)
+            setPadding(dpi(8), dpi(8), dpi(8), dpi(8))
+            clipToPadding = false
+        }
+        list.adapter = object : BaseAdapter() {
+            override fun getCount() = rows.size
+            override fun getItem(position: Int) = rows[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun areAllItemsEnabled() = false
+            override fun isEnabled(position: Int) = rows[position].let { !it.header && it.enabled && it.type != C.TRACK_TYPE_VIDEO && (it.group != null || it.title == "Desactivados") }
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+                val r = rows[position]
+                if (r.header) return text(13f, accent, true).apply {
+                    text = r.title
+                    letterSpacing = 0.12f
+                    setPadding(dpi(16), dpi(14), dpi(16), dpi(4))
+                }
+                val row = LinearLayout(this@TitanPlayerActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dpi(12), dpi(10), dpi(16), dpi(10))
+                }
+                row.addView(text(18f, accent, true).apply { text = if (r.selected) "✓" else ""; gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dpi(28), -2))
+                val col = LinearLayout(this@TitanPlayerActivity).apply { orientation = LinearLayout.VERTICAL }
+                val dim = !isEnabled(position) && r.type != C.TRACK_TYPE_VIDEO
+                col.addView(text(17f, if (dim) Color.argb(130, 255, 255, 255) else Color.WHITE, r.selected).apply { text = r.title })
+                if (r.detail.isNotEmpty()) col.addView(text(13f, Color.argb(150, 255, 255, 255)).apply { text = r.detail; maxLines = 2 })
+                row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+                return row
+            }
+        }
+        val dlg = android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Audio y subtítulos")
+            .setView(list)
+            .setNegativeButton("Cerrar", null)
+            .create()
+        list.setOnItemClickListener { _, _, pos, _ ->
+            pickTrack(rows[pos])
+            dlg.dismiss()
+        }
+        dlg.setOnDismissListener { if (tracksDialog === dlg) tracksDialog = null }
+        tracksDialog = dlg
+        dlg.show()
+        dlg.window?.setBackgroundDrawable(rounded(Color.parseColor("#1B1F26"), 24f))
+        val sel = rows.indexOfFirst { it.selected && it.type == C.TRACK_TYPE_AUDIO }.takeIf { it >= 0 } ?: rows.indexOfFirst { it.group != null }
+        list.requestFocus()
+        if (sel >= 0) list.setSelection(sel)
+    }
+
+    private fun pickTrack(r: TrackRow) {
+        val p = player ?: return
+        val b = p.trackSelectionParameters.buildUpon()
+        val msg: String
+        if (r.group == null) {
+            if (r.type != C.TRACK_TYPE_TEXT) return
+            b.clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            prefs.edit().putString("slang", "off").apply()
+            msg = "Subtítulos desactivados"
+        } else {
+            b.setTrackTypeDisabled(r.type, false)
+                .setOverrideForType(TrackSelectionOverride(r.group.mediaTrackGroup, r.idx))
+            val lang = r.group.getTrackFormat(r.idx).language ?: ""
+            prefs.edit().putString(if (r.type == C.TRACK_TYPE_AUDIO) "alang" else "slang", lang).apply()
+            msg = (if (r.type == C.TRACK_TYPE_AUDIO) "Audio: " else "Subtítulos: ") + r.title
+        }
+        p.trackSelectionParameters = b.build()
+        flash(msg)
+    }
+
+    private val hideFlash = Runnable { if (ready) status.visibility = View.GONE }
+    private fun flash(msg: String) {
+        status.text = msg
+        status.visibility = View.VISIBLE
+        ui.removeCallbacks(hideFlash)
+        ui.postDelayed(hideFlash, 2_500)
+    }
+
+    // Lo último que se eligió (idioma del audio y de los subtítulos, o subtítulos apagados) se
+    // aplica a la siguiente película o capítulo. En TV en vivo se deja todo como viene.
+    private fun applyTrackPrefs(p: ExoPlayer, e: Entry) {
+        val b = p.trackSelectionParameters.buildUpon()
+            .clearOverrides()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setPreferredAudioLanguage(null)
+            .setPreferredTextLanguage(null)
+        if (!e.live) {
+            prefs.getString("alang", null)?.takeIf { it.isNotEmpty() }?.let { b.setPreferredAudioLanguage(it) }
+            when (val s = prefs.getString("slang", null)) {
+                null, "" -> { }
+                "off" -> b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                else -> b.setPreferredTextLanguage(s)
+            }
+        }
+        p.trackSelectionParameters = b.build()
     }
 
     private fun openInfo() {
@@ -775,6 +1061,10 @@ class TitanPlayerActivity : Activity() {
                 if (p !== player) { onPreloadError(p, error); return }
                 onError(error)
             }
+            override fun onTracksChanged(tracks: Tracks) {
+                if (p !== player || !::vodTop.isInitialized) return
+                if (vodTop.visibility == View.VISIBLE) fillVodTop()
+            }
         }
         p.addListener(l)
         listeners[p] = l
@@ -916,6 +1206,7 @@ class TitanPlayerActivity : Activity() {
         view.useController = !e.live
         p.volume = 1f
         fromPreload = false
+        applyTrackPrefs(p, e)
         p.setMediaSource(source(candidates[attempt].url, e, candidates[attempt].ua))
         if (positionMs > 0 && !e.live) p.seekTo(positionMs)
         p.playWhenReady = true
@@ -1207,13 +1498,18 @@ class TitanPlayerActivity : Activity() {
         } else if (code == KeyEvent.KEYCODE_INFO) {
             if (first) openInfo()
             return true
+        } else if (code == KeyEvent.KEYCODE_CAPTIONS || code == KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK) {
+            if (first) openTracks()
+            return true
         } else if (!view.isControllerFullyVisible) {
             val p = player
             when (code) {
                 KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down && p != null) { p.seekTo(maxOf(0L, p.currentPosition - 10_000L)); view.showController() }; return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down && p != null) { p.seekTo(p.currentPosition + 10_000L); view.showController() }; return true }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (first && p != null) { p.playWhenReady = !p.playWhenReady; view.showController() }; return true }
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { if (first) view.showController(); return true }
+                KeyEvent.KEYCODE_DPAD_UP -> { if (first) view.showController(); return true }
+                // ↓ con los controles ocultos abre «Audio y subtítulos».
+                KeyEvent.KEYCODE_DPAD_DOWN -> { if (first) openTracks(); return true }
             }
         }
         return super.dispatchKeyEvent(event)
@@ -1244,6 +1540,8 @@ class TitanPlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
+        tracksDialog?.dismiss()
+        tracksDialog = null
         report()
         ui.removeCallbacksAndMessages(null)
         for (k in pre.keys.toList()) releasePre(k)

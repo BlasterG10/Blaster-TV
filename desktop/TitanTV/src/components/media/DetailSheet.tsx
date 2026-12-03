@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, Play, Star, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, Play, Star, X } from "lucide-react";
 import { captureFocus } from "@/lib/spatialNav";
 import { useApp } from "@/stores/app";
 import { cleanMetaText, omdbMovie, tvmazeShow, type Meta } from "@/lib/metadata";
@@ -139,6 +139,17 @@ export function DetailSheet({ item, onClose, initialSeason }: { item: MediaItem;
 
   const seasons = useMemo(() => [...new Set((episodes ?? []).map((e) => e.season ?? 1))].sort((a, b) => a - b), [episodes]);
   const seasonEps = useMemo(() => (episodes ?? []).filter((e) => (e.season ?? 1) === season), [episodes, season]);
+  // 2.0.23: flechas para pasar de temporada sin tener que buscar cada botón.
+  const seasonIdx = season == null ? -1 : seasons.indexOf(season);
+  const goSeason = (d: number) => {
+    const n = seasons[seasonIdx + d];
+    if (n != null) setSeason(n);
+  };
+  const chipsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = chipsRef.current?.querySelector<HTMLElement>(`[data-season="${season}"]`);
+    el?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }, [season]);
   const resume = history.find((h) => h.item.key === item.key);
   const lastEp = isSeries ? history.find((h) => h.item.seriesKey === item.key) : undefined;
 
@@ -222,17 +233,45 @@ export function DetailSheet({ item, onClose, initialSeason }: { item: MediaItem;
               {epError && <p className="text-sm text-destructive">No se pudieron cargar los episodios: {epError}</p>}
               {episodes && episodes.length === 0 && <p className="text-sm text-muted-foreground">Esta serie no tiene episodios disponibles.</p>}
               {seasons.length > 0 && (
-                <div className="scrollbar-none flex gap-2 overflow-x-auto">
-                  {seasons.map((s) => (
+                <div className="flex items-center gap-2">
+                  {seasons.length > 1 && (
                     <button
-                      key={s}
-                      onClick={() => setSeason(s)}
-                      className={cn("h-9 shrink-0 rounded-full px-4 text-sm font-medium", s === season ? "bg-accent text-accent-foreground" : "bg-secondary text-muted-foreground hover:bg-hover")}
+                      aria-label="Temporada anterior"
+                      aria-disabled={seasonIdx <= 0}
+                      onClick={() => goSeason(-1)}
+                      className="grid size-10 shrink-0 place-items-center rounded-full bg-secondary text-foreground hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary aria-disabled:opacity-30"
                     >
-                      Temporada {s}
+                      <ChevronLeft className="size-5" />
                     </button>
-                  ))}
+                  )}
+                  <div ref={chipsRef} className="scrollbar-none flex min-w-0 flex-1 gap-2 overflow-x-auto">
+                    {seasons.map((s) => (
+                      <button
+                        key={s}
+                        data-season={s}
+                        onClick={() => setSeason(s)}
+                        className={cn("h-9 shrink-0 rounded-full px-4 text-sm font-medium", s === season ? "bg-accent text-accent-foreground" : "bg-secondary text-muted-foreground hover:bg-hover")}
+                      >
+                        Temporada {s}
+                      </button>
+                    ))}
+                  </div>
+                  {seasons.length > 1 && (
+                    <button
+                      aria-label="Temporada siguiente"
+                      aria-disabled={seasonIdx >= seasons.length - 1}
+                      onClick={() => goSeason(1)}
+                      className="grid size-10 shrink-0 place-items-center rounded-full bg-secondary text-foreground hover:bg-hover focus-visible:ring-2 focus-visible:ring-primary aria-disabled:opacity-30"
+                    >
+                      <ChevronRight className="size-5" />
+                    </button>
+                  )}
                 </div>
+              )}
+              {seasons.length > 1 && seasonIdx >= 0 && (
+                <p className="-mt-2 text-xs text-muted-foreground">
+                  Temporada {season} de {seasons.length} · {seasonEps.length} {seasonEps.length === 1 ? "capítulo" : "capítulos"}
+                </p>
               )}
               <div className="grid gap-2">
                 {seasonEps.map((ep) => {

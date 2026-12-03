@@ -190,10 +190,8 @@ export const PlayerGuide = forwardRef<HTMLInputElement, { current: MediaItem; qu
   },
 );
 
-export interface TrackOption {
-  id: number;
-  name: string;
-}
+import type { TrackOption } from "@/lib/tracks";
+export type { TrackOption };
 
 export function TrackMenu({
   audio,
@@ -212,21 +210,29 @@ export function TrackMenu({
   onSub: (id: number) => void;
   onClose: () => void;
 }) {
-  const Row = ({ label, sel, onClick }: { label: string; sel: boolean; onClick: () => void }) => (
-    <button onClick={onClick} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm hover:bg-white/10 focus-visible:bg-white/15">
+  const Row = ({ label, detail, sel, onClick, autoFocus }: { label: string; detail?: string; sel: boolean; onClick: () => void; autoFocus?: boolean }) => (
+    <button autoFocus={autoFocus} onClick={onClick} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm hover:bg-white/10 focus-visible:bg-white/15">
       <Check className={cn("size-4 shrink-0", sel ? "text-[#a8c7fa]" : "opacity-0")} />
-      <span className="truncate">{label}</span>
+      <span className="min-w-0">
+        <span className={cn("block truncate", sel && "font-semibold")}>{label}</span>
+        {detail && <span className="block truncate text-xs text-white/50">{detail}</span>}
+      </span>
     </button>
   );
   return (
-    <Popover onClose={onClose} className="right-4 bottom-28 w-72">
+    <Popover onClose={onClose} className="right-4 bottom-28 max-h-[70vh] w-80 overflow-y-auto">
       <p className="px-3 pb-1 pt-2 text-xs font-bold tracking-wider text-white/50">AUDIO</p>
-      {audio.length ? audio.map((t) => <Row key={t.id} label={t.name} sel={t.id === audioSel} onClick={() => onAudio(t.id)} />) : <p className="px-3 py-2 text-sm text-white/50">Pista única</p>}
+      {audio.length ? (
+        audio.map((t, i) => <Row key={t.id} autoFocus={t.id === audioSel || (audioSel < 0 && i === 0)} label={t.name} detail={t.detail} sel={t.id === audioSel} onClick={() => onAudio(t.id)} />)
+      ) : (
+        <p className="px-3 py-2 text-sm text-white/50">Este contenido trae un solo audio</p>
+      )}
       <p className="px-3 pb-1 pt-3 text-xs font-bold tracking-wider text-white/50">SUBTÍTULOS</p>
-      <Row label="Desactivados" sel={subSel === -1} onClick={() => onSub(-1)} />
+      <Row autoFocus={!audio.length} label="Desactivados" detail="Sin subtítulos" sel={subSel === -1} onClick={() => onSub(-1)} />
       {subs.map((t) => (
-        <Row key={t.id} label={t.name} sel={t.id === subSel} onClick={() => onSub(t.id)} />
+        <Row key={t.id} label={t.name} detail={t.detail} sel={t.id === subSel} onClick={() => onSub(t.id)} />
       ))}
+      {!subs.length && <p className="px-3 py-2 text-sm text-white/50">Este contenido no trae subtítulos</p>}
     </Popover>
   );
 }
