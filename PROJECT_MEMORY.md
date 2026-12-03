@@ -156,3 +156,9 @@
 - Reporte en 2.0.19 (Fire TV, TV en vivo): «la barra de reproducción no está» (la barra inferior de información del canal).
 - Causa: `load()` llamaba a `showBar()` con 5 s al empezar a cargar; con cargas de 5 s o más se ocultaba antes de que hubiera imagen.
 - Arreglo: `showBar(60_000)` al cargar; `showBar(6_000)` en `onReady()` del directo (si la guía no está abierta); la barra con `elevation`/`translationZ` y `bringToFront()`.
+
+## 29. Titan TV 2.0.21 – controles táctiles en directo – 2026-12-02
+- Reporte: en una tablet Android no salía la barra en TV en vivo (con `useController=false` en directo, tocar no hacía nada).
+- `installTouch()`: GestureDetector sobre `view` (en directo) y `root`. Un toque muestra u oculta la barra (en VOD, los controles de PlayerView); deslizar en vertical (≥ 70 dp) cambia de canal.
+- La barra lleva botones táctiles (no enfocables): Anterior, Pausa/Seguir (`togglePause()`), Siguiente y Guía. En pausa la barra dura 10 min (`barHold()`). La tecla Play/Pausa del mando usa también `togglePause()`.
+- Las versiones las publica Claude desde el navegador integrado de la app de Claude (sesión de GitHub de BlasterG10 abierta); el push de etiquetas desde la sesión en la nube está bloqueado (403).

@@ -1,3 +1,13 @@
+# Titan TV 2.0.21
+
+- **Barra de reproducción táctil en TV en vivo (tablet y teléfono Android):** antes, en una pantalla táctil no había forma de sacar la barra ni controles. Ahora:
+  - **Toca la pantalla** para mostrar u ocultar la barra (canal, programa, progreso, siguiente programa y hora).
+  - La barra trae botones: **◀ Anterior**, **❚❚ Pausa / ▶ Seguir**, **Siguiente ▶** y **☰ Guía**.
+  - **Desliza hacia arriba o abajo** para cambiar de canal, como en MagisTV Alpha.
+  - En pausa, la barra se queda visible.
+- En el Fire TV todo sigue igual con el mando (↑/↓ cambia de canal, OK abre la guía, → o Info muestra la barra, Play/Pausa pausa).
+- URL estable para Downloader: https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk
+
 # Titan TV 2.0.20
 
 - **Vuelve la barra de TV en vivo (Fire TV / Android):** la barra de abajo, con el número y nombre del canal, el programa actual, su progreso, el siguiente programa y la hora, se ocultaba a los 5 s de empezar a cargar el canal. Si el canal tardaba en arrancar, se apagaba antes de que saliera la imagen y no llegaba a verse. Ahora:

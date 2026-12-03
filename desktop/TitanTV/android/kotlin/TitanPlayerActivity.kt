@@ -187,6 +187,7 @@ class TitanPlayerActivity : Activity() {
     private val stats = HashMap<Int, String>()
     private lateinit var prefs: SharedPreferences
     private lateinit var barStat: TextView
+    private lateinit var btnPause: TextView
     private var fromPreload = false
 
     // ---- Precarga del canal anterior y el siguiente ----
@@ -294,6 +295,7 @@ class TitanPlayerActivity : Activity() {
 
         buildBar(root)
         buildGuide(root)
+        installTouch(root)
 
         status = text(18f, Color.WHITE).apply {
             maxLines = 4
@@ -311,6 +313,39 @@ class TitanPlayerActivity : Activity() {
     }
 
     // ---------------- Barra de información (directo) ----------------
+    private fun barHold(): Long = if (player?.playWhenReady == false) 600_000L else 8_000L
+
+    private fun togglePause() {
+        val p = player ?: return
+        p.playWhenReady = !p.playWhenReady
+        btnPause.text = if (p.playWhenReady) "❚❚  Pausa" else "▶  Seguir"
+        if (cur().live) showBar(barHold()) else view.showController()
+    }
+
+    // Tablet / teléfono: tocar muestra u oculta la barra; deslizar hacia arriba o abajo cambia
+    // de canal (como en MagisTV Alpha). En películas el toque muestra los controles de siempre.
+    private fun installTouch(root: FrameLayout) {
+        val gd = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: android.view.MotionEvent): Boolean = true
+            override fun onSingleTapUp(e: android.view.MotionEvent): Boolean {
+                if (guide.visibility == View.VISIBLE) { closeGuide(); return true }
+                if (cur().live) {
+                    if (bar.visibility == View.VISIBLE) { ui.removeCallbacks(hideBar); bar.visibility = View.GONE } else showBar(barHold())
+                } else if (view.isControllerFullyVisible) view.hideController() else view.showController()
+                return true
+            }
+            override fun onFling(e1: android.view.MotionEvent?, e2: android.view.MotionEvent, vx: Float, vy: Float): Boolean {
+                if (!cur().live || e1 == null || guide.visibility == View.VISIBLE) return false
+                val dy = e2.y - e1.y
+                if (kotlin.math.abs(dy) < dp(70f) || kotlin.math.abs(dy) < kotlin.math.abs(e2.x - e1.x)) return false
+                next(if (dy < 0) 1 else -1)
+                return true
+            }
+        })
+        view.setOnTouchListener { _, ev -> if (cur().live) gd.onTouchEvent(ev) else false }
+        root.setOnTouchListener { _, ev -> gd.onTouchEvent(ev) }
+    }
+
     private fun buildBar(root: FrameLayout) {
         bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -345,11 +380,29 @@ class TitanPlayerActivity : Activity() {
         mid.addView(barProgress, LinearLayout.LayoutParams(-1, dpi(5)).apply { topMargin = dpi(6); bottomMargin = dpi(6) })
         mid.addView(barNext)
         mid.addView(barStat)
+        // 2.0.21: controles táctiles (tablet / teléfono). Con el mando siguen ↑/↓, OK y →.
+        val ctrls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.START }
+        fun btn(label: String, action: () -> Unit) = text(17f, Color.WHITE, true).apply {
+            text = label
+            gravity = Gravity.CENTER
+            background = rounded(Color.argb(90, 255, 255, 255), 22f)
+            setPadding(dpi(22), dpi(10), dpi(22), dpi(10))
+            isFocusable = false
+            setOnClickListener { action(); if (bar.visibility == View.VISIBLE) showBar(barHold()) }
+        }
+        val lp = { LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dpi(12) } }
+        ctrls.addView(btn("◀  Anterior") { next(-1) }, lp())
+        btnPause = btn("❚❚  Pausa") { togglePause() }
+        ctrls.addView(btnPause, lp())
+        ctrls.addView(btn("Siguiente  ▶") { next(1) }, lp())
+        ctrls.addView(btn("☰  Guía") { openGuide() }, lp())
+        mid.addView(ctrls, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dpi(12) })
         bar.addView(mid, LinearLayout.LayoutParams(0, -2, 1f))
 
         barClock = text(26f, Color.WHITE, true)
         bar.addView(barClock, LinearLayout.LayoutParams(-2, -2))
         root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        bar.isClickable = true
         bar.elevation = dp(8f)
         bar.translationZ = dp(8f)
         bar.visibility = View.GONE
@@ -699,6 +752,7 @@ class TitanPlayerActivity : Activity() {
     private fun prepare(positionMs: Long) {
         val e = cur()
         val p = player ?: buildPlayer().also { player = it; view.player = it }
+        if (::btnPause.isInitialized) btnPause.text = "❚❚  Pausa"
         ready = false
         attemptStart = System.currentTimeMillis()
         view.useController = !e.live
@@ -981,7 +1035,7 @@ class TitanPlayerActivity : Activity() {
             KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down) next(1); return true }
             KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_MENU -> { if (first) openGuide(); return true }
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                if (first) player?.let { it.playWhenReady = !it.playWhenReady; if (!e.live) view.showController() }
+                if (first) togglePause()
                 return true
             }
         }
