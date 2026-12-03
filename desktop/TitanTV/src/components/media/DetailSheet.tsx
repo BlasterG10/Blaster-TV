@@ -11,7 +11,36 @@ import { Button } from "@/components/ui/button";
 import { Poster } from "./Cards";
 import { cn, errMsg } from "@/lib/utils";
 
-export function DetailSheet({ item, onClose }: { item: MediaItem; onClose: () => void }) {
+/**
+ * Lo que se abre al tocar el nombre de lo que se está viendo (2.0.22): para un capítulo, la ficha
+ * de su serie (temporadas, capítulos, sinopsis); para una película, su propia ficha.
+ */
+export function detailTarget(item: MediaItem): { item: MediaItem; season?: number } | null {
+  if (item.type === "live") return null;
+  if (item.type === "episode") {
+    const key = item.seriesKey;
+    const cat = useApp.getState().catalog;
+    const found = key ? cat?.series.find((s) => s.key === key) : undefined;
+    if (found) return { item: found, season: item.season };
+    if (!key) return null;
+    const raw = key.split(":").pop();
+    return {
+      item: { key, type: "series", title: item.seriesTitle || item.title, sourceId: item.sourceId, rawId: raw, poster: item.poster } as MediaItem,
+      season: item.season,
+    };
+  }
+  return { item };
+}
+
+/** Ficha abierta desde el reproductor, disponible en cualquier pantalla. */
+export function GlobalDetail() {
+  const detail = useApp((s) => s.detail);
+  const close = useApp((s) => s.closeDetail);
+  if (!detail) return null;
+  return <DetailSheet key={detail.item.key} item={detail.item} initialSeason={detail.season} onClose={close} />;
+}
+
+export function DetailSheet({ item, onClose, initialSeason }: { item: MediaItem; onClose: () => void; initialSeason?: number }) {
   const play = useApp((s) => s.play);
   const toggleFavorite = useApp((s) => s.toggleFavorite);
   const fav = useApp((s) => s.favorites.some((f) => f.key === item.key));
@@ -75,7 +104,7 @@ export function DetailSheet({ item, onClose }: { item: MediaItem; onClose: () =>
           : Promise.resolve(catalog?.episodesBySeries?.[item.key] ?? []);
     p.then((eps) => {
       setEpisodes(eps);
-      setSeason(eps[0]?.season ?? 1);
+      setSeason(initialSeason != null && eps.some((x) => (x.season ?? 1) === initialSeason) ? initialSeason : eps[0]?.season ?? 1);
     }).catch((e) => setEpError(errMsg(e)));
   }, [catalog, isSeries, item, source]);
 

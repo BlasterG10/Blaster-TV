@@ -147,7 +147,7 @@ class TitanPlayerActivity : Activity() {
     private var lastPress = 0L
 
     private data class Alt(val title: String, val url: String)
-    private data class Entry(val title: String, val url: String, val ua: String?, val ref: String?, val live: Boolean, val group: String?, val alts: List<Alt>, val poster: String? = null)
+    private data class Entry(val title: String, val url: String, val ua: String?, val ref: String?, val live: Boolean, val group: String?, val alts: List<Alt>, val poster: String? = null, val kind: String = "", val series: String? = null, val season: Int = 0, val episode: Int = 0)
     private data class Cand(val url: String, val label: String, val ua: String? = null)
     private class Prog(val title: String, val start: Long, val end: Long)
     private class Epg(val now: Prog?, val next: Prog?)
@@ -191,6 +191,10 @@ class TitanPlayerActivity : Activity() {
     private lateinit var btnMute: android.widget.ImageView
     private lateinit var barLogo: android.widget.ImageView
     private var fitMode = 0
+    private var infoRequested = false
+    private lateinit var vodTop: LinearLayout
+    private lateinit var vodTitle: TextView
+    private lateinit var vodSub: TextView
     private val logos = HashMap<String, android.graphics.Bitmap?>()
     private var fromPreload = false
 
@@ -278,7 +282,8 @@ class TitanPlayerActivity : Activity() {
                         if (au.isNotEmpty() && au != u) alts.add(Alt(ao.optString("t"), au))
                     }
                 }
-                items.add(Entry(e.optString("t"), u, e.optString("ua").ifEmpty { null }, e.optString("ref").ifEmpty { null }, e.optBoolean("live"), e.optString("g").ifEmpty { null }, alts, e.optString("p").ifEmpty { null }))
+                items.add(Entry(e.optString("t"), u, e.optString("ua").ifEmpty { null }, e.optString("ref").ifEmpty { null }, e.optBoolean("live"), e.optString("g").ifEmpty { null }, alts, e.optString("p").ifEmpty { null },
+                    e.optString("k"), e.optString("s").ifEmpty { null }, e.optInt("se"), e.optInt("ep")))
                 e.optJSONObject("epg")?.let { epg[items.size - 1] = parseEpg(it) }
             }
             index = o.optInt("index", 0).coerceIn(0, maxOf(0, items.size - 1))
@@ -300,6 +305,7 @@ class TitanPlayerActivity : Activity() {
         buildBar(root)
         buildGuide(root)
         installTouch(root)
+        buildVodTop(root)
 
         status = text(18f, Color.WHITE).apply {
             maxLines = 4
@@ -348,6 +354,61 @@ class TitanPlayerActivity : Activity() {
         })
         view.setOnTouchListener { _, ev -> if (cur().live) gd.onTouchEvent(ev) else false }
         root.setOnTouchListener { _, ev -> gd.onTouchEvent(ev) }
+    }
+
+    // 2.0.22: películas y series. Arriba, con los controles, sale el nombre; al tocarlo (o con
+    // Menú / Info en el mando) se cierra el reproductor y se abre la ficha de la serie con sus
+    // temporadas, capítulos y sinopsis (o la de la película), como en la versión web.
+    private fun buildVodTop(root: FrameLayout) {
+        vodTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.argb(205, 0, 0, 0), Color.argb(0, 0, 0, 0)))
+            setPadding(dpi(20), dpi(18), dpi(20), dpi(36))
+            visibility = View.GONE
+        }
+        vodTop.addView(circleBtn("back", 48, Color.TRANSPARENT, Color.WHITE) { finish() })
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            isFocusable = true
+            setPadding(dpi(10), dpi(4), dpi(10), dpi(4))
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), rounded(Color.argb(51, 255, 255, 255), 12f))
+                addState(intArrayOf(android.R.attr.state_pressed), rounded(Color.argb(51, 255, 255, 255), 12f))
+                addState(intArrayOf(), rounded(Color.TRANSPARENT, 12f))
+            }
+            setOnClickListener { openInfo() }
+        }
+        vodTitle = text(20f, Color.WHITE, true)
+        vodSub = text(13f, Color.argb(153, 255, 255, 255))
+        col.addView(vodTitle)
+        col.addView(vodSub)
+        col.addView(text(13f, Color.parseColor("#A8C7FA"), true).apply { tag = "cta" })
+        vodTop.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dpi(6) })
+        root.addView(vodTop, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        vodTop.elevation = dp(8f)
+        view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { v ->
+            val show = v == View.VISIBLE && items.isNotEmpty() && !cur().live
+            if (show) fillVodTop()
+            vodTop.visibility = if (show) View.VISIBLE else View.GONE
+        })
+    }
+
+    private fun fillVodTop() {
+        val e = cur()
+        val isEp = e.kind == "episode"
+        vodTitle.text = if (isEp && !e.series.isNullOrEmpty()) e.series + " · " + e.title else e.title
+        vodSub.text = if (isEp && e.season > 0) "Temporada ${e.season} · Episodio ${e.episode}" else ""
+        vodSub.visibility = if (vodSub.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+        (vodTop.findViewWithTag<TextView>("cta"))?.text =
+            if (isEp) "Ver temporadas y capítulos ›   (Menú en el mando)" else "Ver información ›   (Menú en el mando)"
+    }
+
+    private fun openInfo() {
+        if (items.isEmpty() || cur().live) return
+        infoRequested = true
+        finish()
     }
 
     // 2.0.21: la barra del reproductor web de Titan (la que se veía tan bien), ahora nativa:
@@ -842,6 +903,7 @@ class TitanPlayerActivity : Activity() {
         // La barra se queda visible mientras el canal carga (antes se ocultaba a los 5 s,
         // a veces antes de que saliera la imagen) y vuelve a mostrarse 6 s con el video ya en marcha.
         if (e.live) showBar(60_000) else bar.visibility = View.GONE
+        if (::vodTop.isInitialized && vodTop.visibility == View.VISIBLE) fillVodTop()
         prepare(positionMs)
     }
 
@@ -1129,7 +1191,7 @@ class TitanPlayerActivity : Activity() {
             }
             KeyEvent.KEYCODE_CHANNEL_UP -> { if (down) next(-1); return true }
             KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down) next(1); return true }
-            KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_MENU -> { if (first) openGuide(); return true }
+            KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_MENU -> { if (first) { if (e.live) openGuide() else openInfo() }; return true }
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
                 if (first) togglePause()
                 return true
@@ -1142,6 +1204,9 @@ class TitanPlayerActivity : Activity() {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_LEFT -> { if (first) openGuide(); return true }
                 KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_INFO -> { if (first) showBar(8_000); return true }
             }
+        } else if (code == KeyEvent.KEYCODE_INFO) {
+            if (first) openInfo()
+            return true
         } else if (!view.isControllerFullyVisible) {
             val p = player
             when (code) {
@@ -1161,7 +1226,8 @@ class TitanPlayerActivity : Activity() {
         val live = items.isNotEmpty() && cur().live
         val pos = if (p != null && !live) p.currentPosition else 0L
         val dur = if (p != null && !live && p.duration != C.TIME_UNSET) p.duration else 0L
-        val js = "window.__titanNativeClosed && window.__titanNativeClosed($index, $pos, $dur)"
+        val info = if (infoRequested) 1 else 0
+        val js = "window.__titanNativeClosed && window.__titanNativeClosed($index, $pos, $dur, $info)"
         web?.get()?.let { w -> w.post { w.evaluateJavascript(js, null); w.requestFocus() } }
     }
 

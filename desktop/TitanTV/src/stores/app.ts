@@ -76,6 +76,10 @@ interface AppState {
   confirmParentalPlay: (pin: string) => Promise<boolean>;
   cancelParentalPlay: () => void;
   closePlayer: () => void;
+  /** Ficha (sinopsis, temporadas y capítulos) abierta desde el reproductor (2.0.22). */
+  detail: { item: MediaItem; season?: number } | null;
+  openDetail: (item: MediaItem, season?: number) => void;
+  closeDetail: () => void;
 }
 
 const CATALOG_TTL = 6 * 3600_000;
@@ -177,6 +181,7 @@ export const useApp = create<AppState>()(
       catalog: null,
       catalogStatus: "idle",
       player: { item: null, queue: [] },
+      detail: null,
       pendingPlay: null,
       customGroups: { names: [], assign: {} },
 
@@ -370,6 +375,8 @@ export const useApp = create<AppState>()(
       },
       cancelParentalPlay: () => set({ pendingPlay: null }),
       closePlayer: () => set({ player: { item: null, queue: [] } }),
+      openDetail: (item, season) => set({ detail: { item, season } }),
+      closeDetail: () => set({ detail: null }),
     }),
     {
       name: "titan-tv",

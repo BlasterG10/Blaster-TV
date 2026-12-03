@@ -3,6 +3,7 @@ import { HashRouter, Route, Routes } from "react-router-dom";
 import { Toaster } from "sonner";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Player } from "@/components/media/Player";
+import { GlobalDetail } from "@/components/media/DetailSheet";
 import { ParentalGate } from "@/components/ParentalGate";
 import { SplashIntro } from "@/components/SplashIntro";
 import { UpdateNotice } from "@/components/UpdateNotice";
@@ -48,6 +49,7 @@ export default function App() {
         </Route>
       </Routes>
       <Player />
+      <GlobalDetail />
       <ParentalGate />
       <UpdateNotice />
       <SplashIntro />

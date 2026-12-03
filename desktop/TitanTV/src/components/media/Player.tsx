@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "@/stores/app";
+import { detailTarget } from "./DetailSheet";
 import { useEpg } from "@/stores/epg";
 import { isAndroid, isTauri, prewarm, proxify } from "@/lib/net";
 import { currentHint, makeCachedLoader, NextChannelPreloader, noteZap, PlayMonitor, zapDirection } from "@/lib/preload";
@@ -302,6 +303,8 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
           live: q.type === "live",
           g: q.group ?? "",
           p: q.poster ?? "",
+          k: q.type,
+          ...(q.type === "episode" ? { s: q.seriesTitle ?? "", se: q.season ?? 0, ep: q.episode ?? 0 } : {}),
           ...(alts.has(q.key) ? { alt: alts.get(q.key) } : {}),
           ...(nn.now || nn.next ? { epg: { now: toNative(nn.now), next: toNative(nn.next) } } : {}),
         };
@@ -368,8 +371,8 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
       // Con el canal ya en marcha (no compite con el arranque del reproductor nativo).
       fullTimer = window.setTimeout(() => useEpg.getState().ensure(urls), 3000);
     }
-    const w = window as unknown as { __titanNativeClosed?: (i: number, pos: number, dur: number) => void };
-    w.__titanNativeClosed = (i, pos, dur) => {
+    const w = window as unknown as { __titanNativeClosed?: (i: number, pos: number, dur: number, info?: number) => void };
+    w.__titanNativeClosed = (i, pos, dur, info) => {
       w.__titanNativeClosed = undefined;
       ew.__titanEpg = undefined;
       closed = true;
@@ -381,6 +384,11 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
       else if (pos > 5000) st.recordHistory(last, pos / 1000, dur > 0 ? dur / 1000 : undefined);
       if ((history.state as { titanPlayer?: boolean } | null)?.titanPlayer) history.back();
       else st.closePlayer();
+      // Tocó el nombre de la serie o película: se abre su ficha (temporadas, capítulos, sinopsis).
+      if (info) {
+        const t = detailTarget(last);
+        if (t) window.setTimeout(() => useApp.getState().openDetail(t.item, t.season), 60);
+      }
     };
     let ok = false;
     try {
@@ -775,6 +783,13 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
     else closePlayer();
   }, [closePlayer, isLive, item, recordHistory]);
 
+  // Tocar el nombre: cierra el reproductor y abre la ficha con temporadas, capítulos y sinopsis.
+  const openInfo = useCallback(() => {
+    const t = detailTarget(item);
+    close();
+    if (t) window.setTimeout(() => useApp.getState().openDetail(t.item, t.season), 60);
+  }, [close, item]);
+
   const poke = useCallback(() => {
     setControls(true);
     window.clearTimeout(hideTimer.current);
@@ -1034,7 +1049,18 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
           </CtrlBtn>
           {item.poster && isLive && <img src={item.poster} alt="" className="h-9 w-9 rounded-lg bg-white/10 object-contain p-0.5" />}
           <div className="min-w-0 flex-1">
-            <p className="truncate text-lg font-semibold">{item.seriesTitle && item.type === "episode" ? `${item.seriesTitle} · ` : ""}{item.title}</p>
+            {isLive ? (
+              <p className="truncate text-lg font-semibold">{item.title}</p>
+            ) : (
+              <button
+                onClick={openInfo}
+                title="Ver temporadas, capítulos y sinopsis"
+                className="block max-w-full truncate text-left text-lg font-semibold underline-offset-4 hover:underline focus-visible:underline"
+              >
+                {item.seriesTitle && item.type === "episode" ? `${item.seriesTitle} · ` : ""}{item.title}
+                <span className="ml-2 align-middle text-xs font-normal text-[#a8c7fa]">{item.type === "episode" ? "Temporadas y capítulos ›" : "Información ›"}</span>
+              </button>
+            )}
             {item.type === "episode" && item.season != null && (
               <p className="text-xs text-white/60">Temporada {item.season} · Episodio {item.episode}</p>
             )}

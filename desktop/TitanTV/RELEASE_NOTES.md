@@ -1,3 +1,12 @@
+# Titan TV 2.0.22
+
+- **Del reproductor a la ficha de la serie o película:** mientras ves un capítulo o una película, toca su nombre (arriba, junto a los controles) y se abre su ficha con la sinopsis, **todas las temporadas y capítulos** y el botón de favoritos. En series se abre directamente en la temporada que estabas viendo, así puedes elegir otro capítulo u otra temporada.
+  - **Fire TV:** con los controles a la vista sube hasta el nombre y pulsa OK, o pulsa **Menú (≡)** o **Info** en el mando.
+  - **Tablet / teléfono:** toca la pantalla para ver los controles y toca el nombre.
+  - **Windows:** haz clic en el nombre (dice «Temporadas y capítulos ›» o «Información ›»).
+- Arriba, en películas y series, ahora salen el nombre de la serie, el capítulo y «Temporada X · Episodio Y».
+- URL estable para Downloader: https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk
+
 # Titan TV 2.0.21
 
 - **Vuelve la barra del reproductor de Titan (Fire TV, tablet y teléfono Android):** la misma barra de la versión web, que se veía tan bien, ahora en el reproductor nativo de TV en vivo:
