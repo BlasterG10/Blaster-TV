@@ -301,6 +301,7 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
           ref: q.referer ?? "",
           live: q.type === "live",
           g: q.group ?? "",
+          p: q.poster ?? "",
           ...(alts.has(q.key) ? { alt: alts.get(q.key) } : {}),
           ...(nn.now || nn.next ? { epg: { now: toNative(nn.now), next: toNative(nn.next) } } : {}),
         };

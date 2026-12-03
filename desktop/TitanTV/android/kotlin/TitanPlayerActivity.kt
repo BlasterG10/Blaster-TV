@@ -147,7 +147,7 @@ class TitanPlayerActivity : Activity() {
     private var lastPress = 0L
 
     private data class Alt(val title: String, val url: String)
-    private data class Entry(val title: String, val url: String, val ua: String?, val ref: String?, val live: Boolean, val group: String?, val alts: List<Alt>)
+    private data class Entry(val title: String, val url: String, val ua: String?, val ref: String?, val live: Boolean, val group: String?, val alts: List<Alt>, val poster: String? = null)
     private data class Cand(val url: String, val label: String, val ua: String? = null)
     private class Prog(val title: String, val start: Long, val end: Long)
     private class Epg(val now: Prog?, val next: Prog?)
@@ -159,7 +159,7 @@ class TitanPlayerActivity : Activity() {
     private var startMs = 0L
     private var player: ExoPlayer? = null
     private lateinit var view: PlayerView
-    private lateinit var bar: LinearLayout
+    private lateinit var bar: FrameLayout
     private lateinit var barNum: TextView
     private lateinit var barTitle: TextView
     private lateinit var barGroup: TextView
@@ -187,7 +187,11 @@ class TitanPlayerActivity : Activity() {
     private val stats = HashMap<Int, String>()
     private lateinit var prefs: SharedPreferences
     private lateinit var barStat: TextView
-    private lateinit var btnPause: TextView
+    private lateinit var btnPause: android.widget.ImageView
+    private lateinit var btnMute: android.widget.ImageView
+    private lateinit var barLogo: android.widget.ImageView
+    private var fitMode = 0
+    private val logos = HashMap<String, android.graphics.Bitmap?>()
     private var fromPreload = false
 
     // ---- Precarga del canal anterior y el siguiente ----
@@ -274,7 +278,7 @@ class TitanPlayerActivity : Activity() {
                         if (au.isNotEmpty() && au != u) alts.add(Alt(ao.optString("t"), au))
                     }
                 }
-                items.add(Entry(e.optString("t"), u, e.optString("ua").ifEmpty { null }, e.optString("ref").ifEmpty { null }, e.optBoolean("live"), e.optString("g").ifEmpty { null }, alts))
+                items.add(Entry(e.optString("t"), u, e.optString("ua").ifEmpty { null }, e.optString("ref").ifEmpty { null }, e.optBoolean("live"), e.optString("g").ifEmpty { null }, alts, e.optString("p").ifEmpty { null }))
                 e.optJSONObject("epg")?.let { epg[items.size - 1] = parseEpg(it) }
             }
             index = o.optInt("index", 0).coerceIn(0, maxOf(0, items.size - 1))
@@ -318,7 +322,7 @@ class TitanPlayerActivity : Activity() {
     private fun togglePause() {
         val p = player ?: return
         p.playWhenReady = !p.playWhenReady
-        btnPause.text = if (p.playWhenReady) "❚❚  Pausa" else "▶  Seguir"
+        btnPause.setImageDrawable(TitanIcon(if (p.playWhenReady) "pause" else "play", Color.parseColor("#003258")))
         if (cur().live) showBar(barHold()) else view.showController()
     }
 
@@ -346,66 +350,144 @@ class TitanPlayerActivity : Activity() {
         root.setOnTouchListener { _, ev -> gd.onTouchEvent(ev) }
     }
 
+    // 2.0.21: la barra del reproductor web de Titan (la que se veía tan bien), ahora nativa:
+    // arriba volver + logo + nombre + tiempo de arranque; abajo EN VIVO con el programa, su
+    // progreso y el siguiente, y la fila de botones (canal anterior, pausa grande, canal
+    // siguiente, sonido, guía y ajuste de pantalla). Mismos colores que la web (#a8c7fa).
+    private fun circleBtn(kind: String, sizeDp: Int, bg: Int, fg: Int, action: () -> Unit) = android.widget.ImageView(this).apply {
+        setImageDrawable(TitanIcon(kind, fg))
+        val pad = dpi(if (sizeDp >= 60) 18 else 12)
+        setPadding(pad, pad, pad, pad)
+        background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(bg) }
+        isFocusable = false
+        isClickable = true
+        setOnClickListener { action(); if (bar.visibility == View.VISIBLE) showBar(barHold()) }
+        layoutParams = LinearLayout.LayoutParams(dpi(sizeDp), dpi(sizeDp)).apply { leftMargin = dpi(6); rightMargin = dpi(6) }
+    }
+
     private fun buildBar(root: FrameLayout) {
-        bar = LinearLayout(this).apply {
+        val accent = Color.parseColor("#A8C7FA")
+        bar = FrameLayout(this)
+
+        // ---- Arriba ----
+        val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(Color.argb(235, 5, 9, 15), Color.argb(170, 5, 9, 15), Color.argb(0, 5, 9, 15)))
-            setPadding(dpi(40), dpi(40), dpi(40), dpi(26))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.argb(205, 0, 0, 0), Color.argb(0, 0, 0, 0)))
+            setPadding(dpi(20), dpi(18), dpi(20), dpi(36))
+            isClickable = true
         }
-        barNum = text(22f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.parseColor("#66F0D2"), Color.parseColor("#46B9F5"), Color.parseColor("#7566FF"))).apply { cornerRadius = dp(12f) }
-            setPadding(dpi(14), dpi(8), dpi(14), dpi(8))
-            minWidth = dpi(64)
+        top.addView(circleBtn("back", 48, Color.TRANSPARENT, Color.WHITE) { finish() })
+        barLogo = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            background = rounded(Color.argb(26, 255, 255, 255), 8f)
+            setPadding(dpi(2), dpi(2), dpi(2), dpi(2))
+            visibility = View.GONE
         }
-        bar.addView(barNum, LinearLayout.LayoutParams(-2, -2))
+        top.addView(barLogo, LinearLayout.LayoutParams(dpi(40), dpi(40)).apply { leftMargin = dpi(8); rightMargin = dpi(12) })
+        barNum = text(13f, Color.parseColor("#003258"), true).apply {
+            background = rounded(accent, 6f)
+            setPadding(dpi(8), dpi(2), dpi(8), dpi(2))
+        }
+        val titles = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val titleRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        barTitle = text(20f, Color.WHITE, true)
+        titleRow.addView(barNum, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dpi(10) })
+        titleRow.addView(barTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        titles.addView(titleRow)
+        barGroup = text(13f, Color.argb(153, 255, 255, 255))
+        titles.addView(barGroup)
+        barStat = text(12f, Color.argb(128, 255, 255, 255))
+        titles.addView(barStat)
+        top.addView(titles, LinearLayout.LayoutParams(0, -2, 1f))
+        barClock = text(22f, Color.WHITE, true)
+        top.addView(barClock, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dpi(12) })
+        bar.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
-        val mid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dpi(20), 0, dpi(20), 0) }
-        barTitle = text(24f, Color.WHITE, true)
-        barGroup = text(14f, Color.parseColor("#9FB4CC"))
-        barNow = text(17f, Color.parseColor("#E6F0FF"))
+        // ---- Abajo ----
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(Color.argb(230, 0, 0, 0), Color.argb(153, 0, 0, 0), Color.argb(0, 0, 0, 0)))
+            setPadding(dpi(28), dpi(48), dpi(28), dpi(20))
+            isClickable = true
+        }
+        barNow = text(15f, Color.WHITE)
+        bottom.addView(barNow, LinearLayout.LayoutParams(-1, -2))
         barProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progressDrawable = android.graphics.drawable.LayerDrawable(arrayOf(
-                rounded(Color.argb(70, 255, 255, 255), 3f),
-                android.graphics.drawable.ClipDrawable(rounded(Color.parseColor("#46B9F5"), 3f), Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL),
+                rounded(Color.argb(51, 255, 255, 255), 3f),
+                android.graphics.drawable.ClipDrawable(rounded(accent, 3f), Gravity.START, android.graphics.drawable.ClipDrawable.HORIZONTAL),
             )).apply { setId(0, android.R.id.background); setId(1, android.R.id.progress) }
         }
-        barNext = text(15f, Color.parseColor("#9FB4CC"))
-        barStat = text(13f, Color.parseColor("#66F0D2"))
-        mid.addView(barTitle)
-        mid.addView(barGroup)
-        mid.addView(barNow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(8) })
-        mid.addView(barProgress, LinearLayout.LayoutParams(-1, dpi(5)).apply { topMargin = dpi(6); bottomMargin = dpi(6) })
-        mid.addView(barNext)
-        mid.addView(barStat)
-        // 2.0.21: controles táctiles (tablet / teléfono). Con el mando siguen ↑/↓, OK y →.
-        val ctrls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.START }
-        fun btn(label: String, action: () -> Unit) = text(17f, Color.WHITE, true).apply {
-            text = label
-            gravity = Gravity.CENTER
-            background = rounded(Color.argb(90, 255, 255, 255), 22f)
-            setPadding(dpi(22), dpi(10), dpi(22), dpi(10))
-            isFocusable = false
-            setOnClickListener { action(); if (bar.visibility == View.VISIBLE) showBar(barHold()) }
-        }
-        val lp = { LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dpi(12) } }
-        ctrls.addView(btn("◀  Anterior") { next(-1) }, lp())
-        btnPause = btn("❚❚  Pausa") { togglePause() }
-        ctrls.addView(btnPause, lp())
-        ctrls.addView(btn("Siguiente  ▶") { next(1) }, lp())
-        ctrls.addView(btn("☰  Guía") { openGuide() }, lp())
-        mid.addView(ctrls, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dpi(12) })
-        bar.addView(mid, LinearLayout.LayoutParams(0, -2, 1f))
+        bottom.addView(barProgress, LinearLayout.LayoutParams(minOf(dpi(460), resources.displayMetrics.widthPixels - dpi(56)), dpi(4)).apply { topMargin = dpi(8); bottomMargin = dpi(6) })
+        barNext = text(13f, Color.argb(153, 255, 255, 255))
+        bottom.addView(barNext)
 
-        barClock = text(26f, Color.WHITE, true)
-        bar.addView(barClock, LinearLayout.LayoutParams(-2, -2))
-        root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        bar.isClickable = true
+        val ctrls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        ctrls.addView(circleBtn("up", 48, Color.TRANSPARENT, Color.WHITE) { next(-1) })
+        btnPause = circleBtn("pause", 64, accent, Color.parseColor("#003258")) { togglePause() }
+        ctrls.addView(btnPause)
+        ctrls.addView(circleBtn("down", 48, Color.TRANSPARENT, Color.WHITE) { next(1) })
+        ctrls.addView(View(this).apply { setBackgroundColor(Color.argb(51, 255, 255, 255)) }, LinearLayout.LayoutParams(dpi(1), dpi(32)).apply { leftMargin = dpi(10); rightMargin = dpi(10) })
+        btnMute = circleBtn("volume", 48, Color.TRANSPARENT, Color.WHITE) { toggleMute() }
+        ctrls.addView(btnMute)
+        ctrls.addView(circleBtn("guide", 48, Color.TRANSPARENT, Color.WHITE) { openGuide() })
+        ctrls.addView(circleBtn("fit", 48, Color.TRANSPARENT, Color.WHITE) { cycleFit() })
+        bottom.addView(ctrls, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(14) })
+        bottom.addView(text(11f, Color.argb(102, 255, 255, 255)).apply {
+            text = "↑/↓ cambia de canal · OK guía · → muestra esta barra · Atrás sale"
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(8) })
+        bar.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+
+        root.addView(bar, FrameLayout.LayoutParams(-1, -1))
         bar.elevation = dp(8f)
         bar.translationZ = dp(8f)
         bar.visibility = View.GONE
+    }
+
+    private fun toggleMute() {
+        val p = player ?: return
+        p.volume = if (p.volume > 0f) 0f else 1f
+        btnMute.setImageDrawable(TitanIcon(if (p.volume > 0f) "volume" else "mute", Color.WHITE))
+    }
+
+    private fun cycleFit() {
+        fitMode = (fitMode + 1) % 3
+        view.resizeMode = when (fitMode) {
+            1 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            2 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+        val label = when (fitMode) { 1 -> "Estirar"; 2 -> "Zoom"; else -> "Ajustar" }
+        status.text = "Pantalla: $label"
+        status.visibility = View.VISIBLE
+        ui.postDelayed({ if (status.text.toString() == "Pantalla: $label") status.visibility = View.GONE }, 1_200)
+    }
+
+    private fun loadLogo(e: Entry) {
+        val url = e.poster
+        if (url.isNullOrEmpty()) { barLogo.visibility = View.GONE; return }
+        if (logos.containsKey(url)) {
+            val b = logos[url]
+            barLogo.setImageBitmap(b)
+            barLogo.visibility = if (b != null) View.VISIBLE else View.GONE
+            return
+        }
+        barLogo.visibility = View.GONE
+        logos[url] = null
+        Thread {
+            val bmp = try {
+                TitanNet.live.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
+                    r.body?.byteStream()?.let { android.graphics.BitmapFactory.decodeStream(it) }
+                }
+            } catch (_: Exception) { null }
+            ui.post {
+                logos[url] = bmp
+                if (!isFinishing && cur().poster == url && bmp != null) { barLogo.setImageBitmap(bmp); barLogo.visibility = View.VISIBLE }
+            }
+        }.start()
     }
 
     private fun fmt(p: Prog) = clock.format(Date(p.start)) + " – " + clock.format(Date(p.end))
@@ -417,10 +499,24 @@ class TitanPlayerActivity : Activity() {
         barGroup.text = e.group ?: ""
         barGroup.visibility = if (e.group.isNullOrEmpty()) View.GONE else View.VISIBLE
         barClock.text = clock.format(Date())
+        loadLogo(e)
         val g = epg[index]
         val now = g?.now
         if (now != null) {
-            barNow.text = "AHORA  " + fmt(now) + "   " + now.title
+            val sb = android.text.SpannableStringBuilder()
+            val live = " EN VIVO "
+            sb.append(live)
+            sb.setSpan(android.text.style.BackgroundColorSpan(Color.parseColor("#D93025")), 0, live.length, 0)
+            sb.setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, live.length, 0)
+            sb.setSpan(android.text.style.RelativeSizeSpan(0.7f), 0, live.length, 0)
+            sb.append("  ")
+            val t0 = sb.length
+            sb.append(now.title)
+            sb.setSpan(android.text.style.StyleSpan(Typeface.BOLD), t0, sb.length, 0)
+            val t1 = sb.length
+            sb.append("   " + fmt(now))
+            sb.setSpan(android.text.style.ForegroundColorSpan(Color.argb(153, 255, 255, 255)), t1, sb.length, 0)
+            barNow.text = sb
             val span = (now.end - now.start).coerceAtLeast(1)
             barProgress.progress = (((System.currentTimeMillis() - now.start) * 1000) / span).toInt().coerceIn(0, 1000)
             barProgress.visibility = View.VISIBLE
@@ -429,7 +525,7 @@ class TitanPlayerActivity : Activity() {
             barProgress.visibility = View.GONE
         }
         val next = g?.next
-        barNext.text = if (next != null) "DESPUÉS  " + clock.format(Date(next.start)) + "   " + next.title else ""
+        barNext.text = if (next != null) "A continuación: " + clock.format(Date(next.start)) + " " + next.title else ""
         barNext.visibility = if (next != null) View.VISIBLE else View.GONE
         val st = stats[index]
         barStat.text = st ?: ""
@@ -752,7 +848,7 @@ class TitanPlayerActivity : Activity() {
     private fun prepare(positionMs: Long) {
         val e = cur()
         val p = player ?: buildPlayer().also { player = it; view.player = it }
-        if (::btnPause.isInitialized) btnPause.text = "❚❚  Pausa"
+        if (::btnPause.isInitialized) btnPause.setImageDrawable(TitanIcon("pause", Color.parseColor("#003258")))
         ready = false
         attemptStart = System.currentTimeMillis()
         view.useController = !e.live
@@ -797,7 +893,7 @@ class TitanPlayerActivity : Activity() {
             .putString("f:" + host(c.url), fmtOf(c.url))
             .apply()
         val extra = if (fromPreload) "  · precargado" else if (attempt > 0) "  (enlace ${attempt + 1})" else ""
-        stats[index] = "⚡ " + String.format(Locale.US, "%.1f s", ms / 1000.0) + " · " + c.label + extra
+        stats[index] = "⚡ Arrancó en " + String.format(Locale.US, "%.1f s", ms / 1000.0) + " · " + c.label + extra
         if (bar.visibility == View.VISIBLE) fillBar()
     }
 

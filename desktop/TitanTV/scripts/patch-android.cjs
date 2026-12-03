@@ -132,7 +132,7 @@ if (!mainKt) {
 }
 const pkg = (fs.readFileSync(mainKt, "utf8").match(/^package\s+([\w.]+)/m) || [])[1] || "com.titantv.app";
 const tplDir = path.join(__dirname, "..", "android", "kotlin");
-for (const f of ["MainActivity.kt", "TitanNativeBridge.kt", "TitanPlayerActivity.kt", "TitanUpdater.kt", "TitanNet.kt"]) {
+for (const f of ["MainActivity.kt", "TitanNativeBridge.kt", "TitanPlayerActivity.kt", "TitanUpdater.kt", "TitanNet.kt", "TitanIcons.kt"]) {
   const src = fs.readFileSync(path.join(tplDir, f), "utf8").replace(/__PKG__/g, pkg);
   fs.writeFileSync(path.join(path.dirname(mainKt), f), src);
 }
