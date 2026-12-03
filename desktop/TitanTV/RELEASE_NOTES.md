@@ -1,3 +1,13 @@
+# Titan TV 2.0.20
+
+- **Vuelve la barra de TV en vivo (Fire TV / Android):** la barra de abajo, con el número y nombre del canal, el programa actual, su progreso, el siguiente programa y la hora, se ocultaba a los 5 s de empezar a cargar el canal. Si el canal tardaba en arrancar, se apagaba antes de que saliera la imagen y no llegaba a verse. Ahora:
+  - se queda visible mientras el canal carga,
+  - se muestra otra vez 6 s cuando ya sale el video (también al cambiar con ↑/↓),
+  - siempre se dibuja por encima del video,
+  - con → o el botón Info del mando se muestra 8 s cuando quieras.
+- Mantiene todo lo de 2.0.19 (motor igual que MagisTV Alpha).
+- URL estable para Downloader: https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk
+
 # Titan TV 2.0.19
 
 - **Motor de reproducción igual que MagisTV Alpha (Fire TV / Android):** se revisó el código de Magis y se copiaron las diferencias que lo hacían más rápido.

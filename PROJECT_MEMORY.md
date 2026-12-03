@@ -151,3 +151,8 @@
 - Titan 2.0.19 copia eso: `newPlayer()` en el companion con la configuración de Magis (sin `forceLowestBitrate`); `stallLimit` mínimo 7 s; `next()` carga al momento (300 ms de espera sólo si hay pulsaciones a menos de 400 ms); reproductor de reserva (`spare`) creado por `TitanNativeBridge` 3 s después de abrir la app y guardado en `onDestroy` (se libera a los 10 min sin uso); UA por defecto `MagisTV/1.0 (Android)` (`TitanNet.DEFAULT_UA`).
 - Incluye lo de 2.0.18 (que no llegó a publicarse).
 - `Desktop\titan-tv` es una copia local vieja (30 nov): el trabajo vivo está en la rama `codex/titan-tv-v2.0.3`.
+
+## 28. Titan TV 2.0.20 – barra de directo visible – 2026-12-02
+- Reporte en 2.0.19 (Fire TV, TV en vivo): «la barra de reproducción no está» (la barra inferior de información del canal).
+- Causa: `load()` llamaba a `showBar()` con 5 s al empezar a cargar; con cargas de 5 s o más se ocultaba antes de que hubiera imagen.
+- Arreglo: `showBar(60_000)` al cargar; `showBar(6_000)` en `onReady()` del directo (si la guía no está abierta); la barra con `elevation`/`translationZ` y `bringToFront()`.

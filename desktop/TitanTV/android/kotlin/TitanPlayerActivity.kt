@@ -350,6 +350,8 @@ class TitanPlayerActivity : Activity() {
         barClock = text(26f, Color.WHITE, true)
         bar.addView(barClock, LinearLayout.LayoutParams(-2, -2))
         root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        bar.elevation = dp(8f)
+        bar.translationZ = dp(8f)
         bar.visibility = View.GONE
     }
 
@@ -385,6 +387,7 @@ class TitanPlayerActivity : Activity() {
         if (!cur().live) return
         fillBar()
         bar.visibility = View.VISIBLE
+        bar.bringToFront()
         ui.removeCallbacks(hideBar)
         ui.postDelayed(hideBar, ms)
         askEpg(index)
@@ -687,7 +690,9 @@ class TitanPlayerActivity : Activity() {
         limitWaited = false
         lastReason = ""
         loadStart = System.currentTimeMillis()
-        if (e.live) showBar() else bar.visibility = View.GONE
+        // La barra se queda visible mientras el canal carga (antes se ocultaba a los 5 s,
+        // a veces antes de que saliera la imagen) y vuelve a mostrarse 6 s con el video ya en marcha.
+        if (e.live) showBar(60_000) else bar.visibility = View.GONE
         prepare(positionMs)
     }
 
@@ -716,6 +721,7 @@ class TitanPlayerActivity : Activity() {
         ui.removeCallbacks(watchdog)
         val e = cur()
         limitWaited = false
+        if (e.live && guide.visibility != View.VISIBLE) showBar(6_000)
         if (!e.live) {
             val c = candidates.getOrNull(attempt)
             if (c != null) {
