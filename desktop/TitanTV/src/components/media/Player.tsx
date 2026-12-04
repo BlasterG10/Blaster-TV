@@ -1072,11 +1072,10 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
             ) : (
               <button
                 onClick={openInfo}
-                title="Ver temporadas, capítulos y sinopsis"
+                title="Ver sinopsis e información"
                 className="block max-w-full truncate text-left text-lg font-semibold underline-offset-4 hover:underline focus-visible:underline"
               >
                 {item.seriesTitle && item.type === "episode" ? `${item.seriesTitle} · ` : ""}{item.title}
-                <span className="ml-2 align-middle text-xs font-normal text-[#a8c7fa]">{item.type === "episode" ? "Temporadas y capítulos ›" : "Información ›"}</span>
               </button>
             )}
             {item.type === "episode" && item.season != null && (
@@ -1120,17 +1119,7 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
           {!isLive && (
             <div className="flex items-center gap-3 text-xs tabular-nums">
               <span>{fmtDuration(time)}</span>
-              <input
-                type="range"
-                min={0}
-                max={duration || 0}
-                step={1}
-                value={time}
-                onChange={(e) => (videoRef.current!.currentTime = Number(e.target.value))}
-                className="h-1 flex-1 cursor-pointer accent-[#a8c7fa]"
-                style={{ background: `linear-gradient(to right, #a8c7fa ${progress}%, rgba(255,255,255,.25) ${progress}%)` }}
-                aria-label="Posición"
-              />
+              <SeekBar time={time} duration={duration} progress={progress} onSeek={(t) => (videoRef.current!.currentTime = t)} />
               <span>{fmtDuration(duration)}</span>
             </div>
           )}
@@ -1238,5 +1227,52 @@ function CtrlBtn({ label, children, onClick, disabled }: { label: string; childr
     >
       {children}
     </button>
+  );
+}
+
+/**
+ * Barra de progreso de películas y series. Al pasar el cursor (o el dedo) por encima sale un
+ * globo con el minuto exacto de ese punto, para saber a dónde se va a saltar antes de soltar.
+ * Con el mando/teclado (barra enfocada) el globo muestra la posición actual mientras se mueve.
+ */
+function SeekBar({ time, duration, progress, onSeek }: { time: number; duration: number; progress: number; onSeek: (t: number) => void }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const [focused, setFocused] = useState(false);
+  const ref = useRef<HTMLInputElement>(null);
+  const at = (clientX: number) => {
+    const r = ref.current?.getBoundingClientRect();
+    if (!r || !duration || r.width <= 0) return null;
+    return Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+  };
+  const frac = hover != null ? hover : focused && duration ? time / duration : null;
+  return (
+    <div className="relative flex flex-1 items-center">
+      {frac != null && duration > 0 && (
+        <div
+          className="pointer-events-none absolute bottom-full mb-3 -translate-x-1/2 rounded-lg bg-black/85 px-2.5 py-1 text-sm font-semibold text-white shadow-lg ring-1 ring-white/20"
+          style={{ left: `${frac * 100}%` }}
+        >
+          {fmtDuration(frac * duration)}
+        </div>
+      )}
+      <input
+        ref={ref}
+        type="range"
+        min={0}
+        max={duration || 0}
+        step={1}
+        value={time}
+        onChange={(e) => onSeek(Number(e.target.value))}
+        onPointerMove={(e) => setHover(at(e.clientX))}
+        onPointerDown={(e) => setHover(at(e.clientX))}
+        onPointerLeave={() => setHover(null)}
+        onPointerUp={(e) => { if (e.pointerType !== "mouse") setHover(null); }}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        className="h-1 w-full cursor-pointer accent-[#a8c7fa]"
+        style={{ background: `linear-gradient(to right, #a8c7fa ${progress}%, rgba(255,255,255,.25) ${progress}%)` }}
+        aria-label="Posición"
+      />
+    </div>
   );
 }

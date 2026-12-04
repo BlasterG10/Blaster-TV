@@ -1,3 +1,11 @@
+# Titan TV 2.0.24
+
+- **Ficha directa al tocar el nombre:** en películas y series ya no sale el texto «Temporadas y capítulos ›» / «Información ›» / «Ver información (Menú)» junto al nombre. Tocar (o pulsar OK sobre) el nombre abre directamente la ficha con la sinopsis y toda la información.
+- **Minuto exacto en la barra de progreso:** al pasar el cursor por encima de la barra (Windows), o al arrastrarla con el dedo (tablet/teléfono), sale un globo con el minuto de ese punto, para saber a dónde vas a saltar antes de soltar.
+  - **Fire TV / mando:** al mover la barra con ← / → aparece el globo con el tiempo al que vas (y el total). Si dejas pulsada la flecha, el salto crece: 10 s, luego 30 s, luego 1 minuto. Al soltar, a los pocos segundos salta a ese punto.
+  - Con los controles ocultos, ← / → saltan y también enseñan el globo con el minuto.
+- URL estable para Downloader: https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk
+
 # Titan TV 2.0.23
 
 - **Flechas para cambiar de temporada:** en la ficha de una serie (también la que se abre desde el reproductor) hay ahora una flecha **‹** y otra **›** a los lados de las temporadas, y debajo dice «Temporada X de N · Y capítulos». Ya no hay que ir botón por botón.

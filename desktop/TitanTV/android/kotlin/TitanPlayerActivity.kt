@@ -56,6 +56,8 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.DefaultTimeBar
+import androidx.media3.ui.TimeBar
 import org.json.JSONObject
 import java.io.FileNotFoundException
 import java.lang.ref.WeakReference
@@ -320,6 +322,7 @@ class TitanPlayerActivity : Activity() {
         buildGuide(root)
         installTouch(root)
         buildVodTop(root)
+        buildSeekBubble(root)
 
         status = text(18f, Color.WHITE).apply {
             maxLines = 4
@@ -400,7 +403,6 @@ class TitanPlayerActivity : Activity() {
         col.addView(vodTitle)
         col.addView(vodSub)
         col.addView(vodTracks)
-        col.addView(text(13f, Color.parseColor("#A8C7FA"), true).apply { tag = "cta" })
         vodTop.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dpi(6) })
         // 2.0.23: botón «Audio y subtítulos» (también con ↓ en el mando o la tecla CC).
         val pill = LinearLayout(this).apply {
@@ -440,8 +442,6 @@ class TitanPlayerActivity : Activity() {
         vodTitle.text = if (isEp && !e.series.isNullOrEmpty()) e.series + " · " + e.title else e.title
         vodSub.text = if (isEp && e.season > 0) "Temporada ${e.season} · Episodio ${e.episode}" else ""
         vodSub.visibility = if (vodSub.text.isNullOrEmpty()) View.GONE else View.VISIBLE
-        (vodTop.findViewWithTag<TextView>("cta"))?.text =
-            (if (isEp) "Ver temporadas y capítulos ›  (Menú)" else "Ver información ›  (Menú)") + "   ·   Audio y subtítulos (↓)"
         vodTracks.text = trackSummary()
         vodTracks.visibility = if (vodTracks.text.isNullOrEmpty()) View.GONE else View.VISIBLE
     }
@@ -1453,6 +1453,88 @@ class TitanPlayerActivity : Activity() {
         if (rapid) ui.postDelayed(zap, 300) else load(0L)
     }
 
+    // ---------------- Globo con el minuto sobre la barra (2.0.24) ----------------
+    // Al mover la barra de películas y series (con el dedo, el ratón o las flechas del mando)
+    // sale encima un globo con el tiempo exacto del punto al que se va a saltar.
+    private var timeBar: DefaultTimeBar? = null
+    private lateinit var seekBubble: TextView
+    private val hideBubble = Runnable { if (::seekBubble.isInitialized) seekBubble.visibility = View.GONE }
+
+    private fun seekStep(repeat: Int): Long = when {
+        repeat < 6 -> 10_000L
+        repeat < 20 -> 30_000L
+        else -> 60_000L
+    }
+
+    private fun fmtClock(ms: Long): String {
+        val t = maxOf(0L, ms) / 1000
+        val h = t / 3600; val m = (t % 3600) / 60; val sec = t % 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, sec) else String.format(Locale.US, "%d:%02d", m, sec)
+    }
+
+    private fun buildSeekBubble(root: FrameLayout) {
+        seekBubble = text(17f, Color.WHITE, true).apply {
+            background = rounded(Color.argb(225, 0, 0, 0), 10f)
+            setPadding(dpi(12), dpi(6), dpi(12), dpi(6))
+            visibility = View.GONE
+            elevation = dp(12f)
+        }
+        root.addView(seekBubble, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+        val bar = view.findViewById<DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress) ?: return
+        timeBar = bar
+        bar.setKeyTimeIncrement(10_000L)
+        bar.addListener(object : TimeBar.OnScrubListener {
+            override fun onScrubStart(timeBar: TimeBar, position: Long) = showSeekBubble(position, 0)
+            override fun onScrubMove(timeBar: TimeBar, position: Long) = showSeekBubble(position, 0)
+            override fun onScrubStop(timeBar: TimeBar, position: Long, canceled: Boolean) = showSeekBubble(position, 1_200)
+        })
+        // Con ratón (tablets, Chromebook, ratón por Bluetooth): el globo sigue al cursor.
+        bar.setOnHoverListener { v, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_HOVER_ENTER, android.view.MotionEvent.ACTION_HOVER_MOVE -> {
+                    val d = player?.duration ?: 0L
+                    if (d > 0 && v.width > 0) {
+                        val pad = dp(26f) // margen táctil de DefaultTimeBar a cada lado
+                        val f = ((ev.x - pad) / (v.width - 2 * pad)).coerceIn(0f, 1f)
+                        showSeekBubble((d * f).toLong(), 0, f)
+                    }
+                }
+                android.view.MotionEvent.ACTION_HOVER_EXIT -> ui.postDelayed(hideBubble, 150)
+            }
+            false
+        }
+    }
+
+    private fun showSeekBubble(position: Long, hideAfter: Long, fraction: Float? = null) {
+        if (!::seekBubble.isInitialized || items.isEmpty() || cur().live) return
+        val d = player?.duration ?: 0L
+        if (d <= 0) return
+        seekBubble.text = fmtClock(position) + "  /  " + fmtClock(d)
+        ui.removeCallbacks(hideBubble)
+        seekBubble.visibility = View.VISIBLE
+        seekBubble.bringToFront()
+        val bar = timeBar
+        val f = fraction ?: (position.toFloat() / d).coerceIn(0f, 1f)
+        seekBubble.post {
+            val rootView = seekBubble.parent as? View ?: return@post
+            val rl = IntArray(2); rootView.getLocationInWindow(rl)
+            val bw = seekBubble.width
+            var x: Float; var y: Float
+            if (bar != null && bar.isShown && bar.width > 0) {
+                val bl = IntArray(2); bar.getLocationInWindow(bl)
+                val pad = dp(26f)
+                x = bl[0] - rl[0] + pad + (bar.width - 2 * pad) * f - bw / 2f
+                y = bl[1] - rl[1] - seekBubble.height - dp(6f)
+            } else {
+                x = rootView.width * f - bw / 2f
+                y = rootView.height - dp(120f) - seekBubble.height
+            }
+            seekBubble.x = x.coerceIn(dp(8f), maxOf(dp(8f), rootView.width - bw - dp(8f)))
+            seekBubble.y = maxOf(0f, y)
+        }
+        if (hideAfter > 0) ui.postDelayed(hideBubble, hideAfter)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val e = cur()
         val down = event.action == KeyEvent.ACTION_DOWN
@@ -1501,11 +1583,16 @@ class TitanPlayerActivity : Activity() {
         } else if (code == KeyEvent.KEYCODE_CAPTIONS || code == KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK) {
             if (first) openTracks()
             return true
-        } else if (!view.isControllerFullyVisible) {
+        } else if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            // Barra de progreso enfocada con el mando: el salto crece si se deja pulsado
+            // (10 s → 30 s → 1 min) y el globo de arriba dice el minuto al que se va.
+            timeBar?.let { if (it.hasFocus() && down) it.setKeyTimeIncrement(seekStep(event.repeatCount)) }
+        }
+        if (!e.live && !view.isControllerFullyVisible && code != KeyEvent.KEYCODE_INFO) {
             val p = player
             when (code) {
-                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down && p != null) { p.seekTo(maxOf(0L, p.currentPosition - 10_000L)); view.showController() }; return true }
-                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down && p != null) { p.seekTo(p.currentPosition + 10_000L); view.showController() }; return true }
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> { if (down && p != null) { val t = maxOf(0L, p.currentPosition - seekStep(event.repeatCount)); p.seekTo(t); view.showController(); showSeekBubble(t, 1_500) }; return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (down && p != null) { val d = p.duration; var t = p.currentPosition + seekStep(event.repeatCount); if (d > 0 && t > d - 1_000) t = d - 1_000; p.seekTo(t); view.showController(); showSeekBubble(t, 1_500) }; return true }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (first && p != null) { p.playWhenReady = !p.playWhenReady; view.showController() }; return true }
                 KeyEvent.KEYCODE_DPAD_UP -> { if (first) view.showController(); return true }
                 // ↓ con los controles ocultos abre «Audio y subtítulos».
