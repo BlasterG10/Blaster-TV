@@ -180,3 +180,9 @@
 - Petición: quitar los textos «Temporadas y capítulos ›» / «Información ›» (web) y «Ver temporadas y capítulos / Ver información (Menú)» (nativo `vodTop`, línea `cta`); tocar el nombre abre directamente la ficha (sinopsis arriba).
 - Web (`Player.tsx`): componente `SeekBar` con globo `fmtDuration` sobre el punto del cursor/dedo (pointermove) y, con la barra enfocada por teclado, en la posición actual.
 - Nativo (`TitanPlayerActivity.kt`): `buildSeekBubble()` busca `DefaultTimeBar` (`androidx.media3.ui.R.id.exo_progress`), `OnScrubListener` + hover de ratón muestran `seekBubble` («m:ss / total») encima del punto; `seekStep(repeatCount)` 10 s → 30 s → 60 s al mantener ←/→ (en la barra enfocada vía `setKeyTimeIncrement` y con controles ocultos).
+
+## 33. Titan TV 2.0.25 – seguir donde se dejó – 2026-12-04
+- Reporte: al salir de una película/capítulo y volver a abrirlo empezaba desde el principio.
+- Causas: en nativo, cambiar de enlace VOD (`attempt++`) o reintentos llamaban `prepare(0L)`; la posición sólo se guardaba en JS al cerrar (`__titanNativeClosed`). En web, `onReady` no saltaba si la duración era desconocida.
+- Nativo: `vodResume` (posición objetivo; `prepare(0)` en VOD usa `vodResume`), `saveResume` cada 5 s y en `report()`/`next()` a prefs `titan_player` `pos:<url>`; `load()` usa max(posición de la app, guardada). Terminada (último minuto o 5 %) borra la posición.
+- Web: `applyResume` reintenta en durationchange/canplay/playing (8 s); umbral 5 s; al cerrar cerca del final guarda 0; JS de cierre nativo guarda 0 si terminó.

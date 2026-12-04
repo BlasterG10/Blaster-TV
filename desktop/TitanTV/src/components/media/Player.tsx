@@ -383,6 +383,8 @@ function NativePlayer({ item, queue }: { item: MediaItem; queue: MediaItem[] }) 
       const st = useApp.getState();
       const last = list[i] ?? item;
       if (last.type === "live") st.recordHistory(last);
+      // Terminada (último minuto o 5 %): la próxima vez empieza desde el principio.
+      else if (dur > 0 && pos >= dur - Math.max(60000, dur / 20)) st.recordHistory(last, 0, dur / 1000);
       else if (pos > 5000) st.recordHistory(last, pos / 1000, dur > 0 ? dur / 1000 : undefined);
       if ((history.state as { titanPlayer?: boolean } | null)?.titanPlayer) history.back();
       else st.closePlayer();
@@ -604,15 +606,32 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
     const engine = chain[engineIdx];
     const isLast = engineIdx >= chain.length - 1;
     const opts = { ua: item.ua, ref: item.referer };
-    const startAt = !isLive && resumeAt && resumeAt > 30 ? resumeAt : 0;
+    const startAt = !isLive && resumeAt && resumeAt > 5 ? resumeAt : 0;
     const t0 = performance.now();
     let started = false;
     let disposed = false;
     const timers: number[] = [];
     const later = (ms: number, f: () => void) => timers.push(window.setTimeout(() => !disposed && f(), ms));
 
+    // Seguir donde se dejó: se salta a esa posición en cuanto el video lo permite. Si la
+    // duración aún no se conoce (algunos .ts/.mkv), se vuelve a intentar al conocerse.
+    let resumed = !startAt;
+    const applyResume = () => {
+      if (resumed || disposed) return;
+      const d = v.duration;
+      if (isFinite(d) && d > 0 && startAt >= d - 60) { resumed = true; return; }
+      try {
+        v.currentTime = startAt;
+        if (Math.abs(v.currentTime - startAt) < 5) resumed = true;
+      } catch { /* aún no se puede saltar */ }
+    };
     const onReady = () => {
-      if (startAt && v.duration && startAt < v.duration - 60) v.currentTime = startAt;
+      applyResume();
+      if (!resumed) {
+        const retry = () => { applyResume(); if (resumed) ["durationchange", "canplay", "playing"].forEach((ev) => v.removeEventListener(ev, retry)); };
+        ["durationchange", "canplay", "playing"].forEach((ev) => v.addEventListener(ev, retry));
+        later(8000, () => ["durationchange", "canplay", "playing"].forEach((ev) => v.removeEventListener(ev, retry)));
+      }
       v.play().catch(() => setPaused(true));
     };
     const onPlaying = () => {
@@ -794,7 +813,10 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
 
   const close = useCallback(() => {
     const v = videoRef.current;
-    if (v && !isLive && v.currentTime > 5) recordHistory(item, v.currentTime, v.duration);
+    if (v && !isLive && v.currentTime > 5) {
+      const d = isFinite(v.duration) ? v.duration : 0;
+      recordHistory(item, d > 0 && v.currentTime >= d - Math.max(60, d / 20) ? 0 : v.currentTime, v.duration);
+    }
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     if (history.state?.titanPlayer) history.back();
     else closePlayer();

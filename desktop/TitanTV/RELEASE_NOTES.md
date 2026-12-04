@@ -1,3 +1,11 @@
+# Titan TV 2.0.25
+
+- **Sigue donde lo dejaste:** al salir de una película o capítulo y volver a abrirlo, arranca en el mismo punto, no desde el principio.
+  - **Fire TV / Android:** el reproductor guarda la posición cada 5 segundos y al salir (también con el botón Inicio del mando). Si el servidor rechaza el enlace o hay que reintentar, ya no vuelve al minuto 0.
+  - **Windows:** el salto a la posición guardada se repite hasta que el video lo permite (antes fallaba en algunos .ts/.mkv sin duración al abrir).
+  - Si la terminaste (último minuto), la próxima vez empieza desde el principio.
+- URL estable para Downloader: https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk
+
 # Titan TV 2.0.24
 
 - **Ficha directa al tocar el nombre:** en películas y series ya no sale el texto «Temporadas y capítulos ›» / «Información ›» / «Ver información (Menú)» junto al nombre. Tocar (o pulsar OK sobre) el nombre abre directamente la ficha con la sinopsis y toda la información.

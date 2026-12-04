@@ -337,6 +337,7 @@ class TitanPlayerActivity : Activity() {
         player = (takeSpare()?.let { attach(it) } ?: buildPlayer()).also { view.player = it }
         load(startMs)
         ui.post(tickBar)
+        ui.postDelayed(saveResume, 5_000)
     }
 
     // ---------------- Barra de información (directo) ----------------
@@ -1180,8 +1181,12 @@ class TitanPlayerActivity : Activity() {
         for (k in listOf(index, index + 1, index - 1)) items.getOrNull(k)?.let { TitanNet.prewarm(it.url, it.ua) }
     }
 
-    private fun load(positionMs: Long) {
+    private fun load(positionMs0: Long) {
         val e = cur()
+        // 2.0.25: películas y capítulos siguen donde se dejaron. Si la app no mandó la posición
+        // (o es menor), se usa la que el propio reproductor fue guardando cada pocos segundos.
+        val positionMs = if (e.live) 0L else maxOf(positionMs0, savedResume(e))
+        vodResume = positionMs
         releasePre(index)
         lastZap = System.currentTimeMillis()
         candidates = candidatesFor(e)
@@ -1208,7 +1213,9 @@ class TitanPlayerActivity : Activity() {
         fromPreload = false
         applyTrackPrefs(p, e)
         p.setMediaSource(source(candidates[attempt].url, e, candidates[attempt].ua))
-        if (positionMs > 0 && !e.live) p.seekTo(positionMs)
+        // Al cambiar de enlace o reintentar, la película no vuelve al principio.
+        val at = if (e.live) 0L else if (positionMs > 0) positionMs else vodResume
+        if (at > 0 && !e.live) { vodResume = at; p.seekTo(at) }
         p.playWhenReady = true
         p.prepare()
         if (!e.live) view.showController()
@@ -1284,6 +1291,7 @@ class TitanPlayerActivity : Activity() {
 
     private fun onError(err: PlaybackException) {
         val p = player ?: return
+        if (!cur().live && ready && p.currentPosition > 0) vodResume = p.currentPosition
         if (err.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
             p.seekToDefaultPosition(); p.prepare(); return
         }
@@ -1437,6 +1445,7 @@ class TitanPlayerActivity : Activity() {
         lastZap = System.currentTimeMillis()
         val target = (index + step + items.size) % items.size
         if (cur().live && takePreload(target)) return
+        player?.let { p -> if (ready && !cur().live) storeResume(cur(), p.currentPosition, if (p.duration != C.TIME_UNSET) p.duration else 0L) }
         index = target
         status.visibility = View.GONE
         // Se suelta ya la conexión del canal anterior: muchos servidores sólo permiten una.
@@ -1602,13 +1611,39 @@ class TitanPlayerActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
 
+    // ---------------- Seguir donde lo dejaste (2.0.25) ----------------
+    private var vodResume = 0L
+    private fun resumeKey(e: Entry) = "pos:" + e.url
+    private fun savedResume(e: Entry): Long = if (e.live) 0L else prefs.getLong(resumeKey(e), 0L)
+    private fun storeResume(e: Entry, pos: Long, dur: Long) {
+        if (e.live) return
+        val done = dur > 0 && pos >= dur - maxOf(60_000L, dur / 20) // terminada: la próxima vez empieza de cero
+        val ed = prefs.edit()
+        if (done) ed.remove(resumeKey(e)) else if (pos > 5_000) ed.putLong(resumeKey(e), pos)
+        ed.apply()
+    }
+    private val saveResume = object : Runnable {
+        override fun run() {
+            if (isFinishing) return
+            val p = player
+            if (p != null && ready && items.isNotEmpty() && !cur().live) {
+                val pos = p.currentPosition
+                if (pos > 0) vodResume = pos
+                storeResume(cur(), pos, if (p.duration != C.TIME_UNSET) p.duration else 0L)
+            }
+            ui.postDelayed(this, 5_000)
+        }
+    }
+
     private fun report() {
         if (reported) return
         reported = true
         val p = player
         val live = items.isNotEmpty() && cur().live
-        val pos = if (p != null && !live) p.currentPosition else 0L
+        var pos = if (p != null && !live) p.currentPosition else 0L
+        if (!live && !ready && pos < vodResume) pos = vodResume
         val dur = if (p != null && !live && p.duration != C.TIME_UNSET) p.duration else 0L
+        if (!live && items.isNotEmpty()) storeResume(cur(), pos, dur)
         val info = if (infoRequested) 1 else 0
         val js = "window.__titanNativeClosed && window.__titanNativeClosed($index, $pos, $dur, $info)"
         web?.get()?.let { w -> w.post { w.evaluateJavascript(js, null); w.requestFocus() } }

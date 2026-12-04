@@ -201,7 +201,7 @@ export function DetailSheet({ item, onClose, initialSeason }: { item: MediaItem;
                 {!isSeries && (
                   <Button size="lg" autoFocus onClick={() => play(playableItem)}>
                     <Play className="fill-current" />
-                    {resume?.position && resume.position > 30 ? "Continuar" : "Reproducir"}
+                    {resume?.position && resume.position > 5 ? "Continuar" : "Reproducir"}
                   </Button>
                 )}
                 {isSeries && lastEp && (
