@@ -274,9 +274,18 @@ export const useApp = create<AppState>()(
       isFavorite: (key) => get().favorites.some((f) => f.key === key),
 
       recordHistory: (item, position, duration) =>
-        set((st) => ({
-          history: [{ item, at: Date.now(), position, duration }, ...st.history.filter((h) => h.item.key !== item.key)].slice(0, 60),
-        })),
+        set((st) => {
+          // 2.0.26: al empezar a reproducir se llama sin posición; antes eso borraba el minuto
+          // guardado justo antes de que el reproductor lo leyera, y todo volvía al principio.
+          const prev = st.history.find((h) => h.item.key === item.key);
+          const keep = position === undefined && item.type !== "live" && prev;
+          return {
+            history: [
+              { item, at: Date.now(), position: keep ? prev.position : position, duration: keep ? prev.duration : duration },
+              ...st.history.filter((h) => h.item.key !== item.key),
+            ].slice(0, 60),
+          };
+        }),
       clearHistory: () => set({ history: [] }),
 
       setSettings: (s) => set((st) => ({ settings: { ...st.settings, ...s } })),
