@@ -16,6 +16,7 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  SkipBack,
   SkipForward,
   Star,
   Volume2,
@@ -895,6 +896,12 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
   const zap = (target: MediaItem | null) => {
     if (!target) return;
     noteZap(target === prevItem ? -1 : 1);
+    // 2.0.27: al cambiar de capítulo se guarda dónde iba el actual.
+    const v = videoRef.current;
+    if (v && !isLive && v.currentTime > 5) {
+      const d = isFinite(v.duration) ? v.duration : 0;
+      recordHistory(item, d > 0 && v.currentTime >= d - Math.max(60, d / 20) ? 0 : v.currentTime, v.duration);
+    }
     play(target, queue);
   };
   const toggleFs = () => {
@@ -1173,8 +1180,18 @@ function PlayerInner({ item, queue, guideOpen, setGuideOpen }: { item: MediaItem
                 <RotateCw />
               </CtrlBtn>
             )}
-            {!isLive && nextItem && (
-              <CtrlBtn label="Siguiente episodio" onClick={() => zap(nextItem)}>
+            {!isLive && item.type === "episode" && (
+              <>
+                <CtrlBtn label="Capítulo anterior" onClick={() => zap(prevItem)} disabled={!prevItem}>
+                  <SkipBack />
+                </CtrlBtn>
+                <CtrlBtn label="Capítulo siguiente" onClick={() => zap(nextItem)} disabled={!nextItem}>
+                  <SkipForward />
+                </CtrlBtn>
+              </>
+            )}
+            {!isLive && item.type !== "episode" && nextItem && (
+              <CtrlBtn label="Siguiente" onClick={() => zap(nextItem)}>
                 <SkipForward />
               </CtrlBtn>
             )}
