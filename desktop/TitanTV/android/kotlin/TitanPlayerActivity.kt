@@ -405,6 +405,11 @@ class TitanPlayerActivity : Activity() {
         col.addView(vodSub)
         col.addView(vodTracks)
         vodTop.addView(col, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dpi(6) })
+        // 2.0.27: «Capítulo anterior» y «Capítulo siguiente» (sólo en series, si hay otro capítulo).
+        epPrev = vodPill("prev", "Capítulo anterior") { epStep(-1) }
+        epNext = vodPill("next", "Capítulo siguiente") { epStep(1) }
+        vodTop.addView(epPrev, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dpi(10) })
+        vodTop.addView(epNext, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dpi(10) })
         // 2.0.23: botón «Audio y subtítulos» (también con ↓ en el mando o la tecla CC).
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -437,8 +442,58 @@ class TitanPlayerActivity : Activity() {
         })
     }
 
+    private lateinit var epPrev: LinearLayout
+    private lateinit var epNext: LinearLayout
+
+    private fun vodPill(icon: String, label: String, action: () -> Unit): LinearLayout {
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            setPadding(dpi(14), dpi(8), dpi(16), dpi(8))
+            background = android.graphics.drawable.StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), rounded(Color.parseColor("#A8C7FA"), 22f))
+                addState(intArrayOf(android.R.attr.state_pressed), rounded(Color.parseColor("#A8C7FA"), 22f))
+                addState(intArrayOf(), rounded(Color.argb(70, 255, 255, 255), 22f))
+            }
+            setOnClickListener { action() }
+        }
+        val ic = android.widget.ImageView(this).apply { setImageDrawable(TitanIcon(icon, Color.WHITE)) }
+        val tx = text(14f, Color.WHITE, true).apply { text = label }
+        pill.setOnFocusChangeListener { _, f ->
+            val c = if (f) Color.parseColor("#003258") else Color.WHITE
+            ic.setImageDrawable(TitanIcon(icon, c)); tx.setTextColor(c)
+        }
+        pill.addView(ic, LinearLayout.LayoutParams(dpi(20), dpi(20)).apply { rightMargin = dpi(8) })
+        pill.addView(tx)
+        return pill
+    }
+
+    /** Índice del capítulo vecino en la lista (sin dar la vuelta), o -1 si no hay. */
+    private fun epTarget(step: Int): Int {
+        if (items.isEmpty() || cur().kind != "episode") return -1
+        val t = index + step
+        return if (t in items.indices && items[t].kind == "episode" && !items[t].live) t else -1
+    }
+
+    private fun epStep(step: Int) {
+        if (epTarget(step) < 0) return
+        next(step)
+        if (::vodTop.isInitialized && vodTop.visibility == View.VISIBLE) fillVodTop()
+        view.showController()
+    }
+
     private fun fillVodTop() {
         val e = cur()
+        if (::epPrev.isInitialized) {
+            val hasPrev = epTarget(-1) >= 0
+            val hasNext = epTarget(1) >= 0
+            if (!hasPrev && epPrev.hasFocus()) epNext.requestFocus()
+            if (!hasNext && epNext.hasFocus()) epPrev.requestFocus()
+            epPrev.visibility = if (hasPrev) View.VISIBLE else View.GONE
+            epNext.visibility = if (hasNext) View.VISIBLE else View.GONE
+        }
         val isEp = e.kind == "episode"
         vodTitle.text = if (isEp && !e.series.isNullOrEmpty()) e.series + " · " + e.title else e.title
         vodSub.text = if (isEp && e.season > 0) "Temporada ${e.season} · Episodio ${e.episode}" else ""
@@ -1571,8 +1626,11 @@ class TitanPlayerActivity : Activity() {
                 }
                 return true
             }
-            KeyEvent.KEYCODE_CHANNEL_UP -> { if (down) next(-1); return true }
-            KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down) next(1); return true }
+            KeyEvent.KEYCODE_CHANNEL_UP -> { if (down) { if (e.live) next(-1) else epStep(-1) }; return true }
+            KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down) { if (e.live) next(1) else epStep(1) }; return true }
+            // 2.0.27: teclas ⏮ / ⏭ del mando: capítulo anterior / siguiente.
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { if (first) { if (e.live) next(-1) else epStep(-1) }; return true }
+            KeyEvent.KEYCODE_MEDIA_NEXT -> { if (first) { if (e.live) next(1) else epStep(1) }; return true }
             KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_MENU -> { if (first) { if (e.live) openGuide() else openInfo() }; return true }
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
                 if (first) togglePause()
