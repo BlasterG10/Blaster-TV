@@ -4,7 +4,7 @@ import { ChevronRight, Clapperboard, Film, Info, Play, Star, Tv } from "lucide-r
 import { inScope, useApp } from "@/stores/app";
 import { CatalogGate } from "@/components/media/CatalogGate";
 import { Poster, PosterCard } from "@/components/media/Cards";
-import { DetailSheet } from "@/components/media/DetailSheet";
+import { DetailSheet, episodeQueue } from "@/components/media/DetailSheet";
 import { countGroups, makeGrouper } from "@/lib/grouping";
 import { cn } from "@/lib/utils";
 import type { MediaItem } from "@/lib/types";
@@ -196,7 +196,20 @@ function Home() {
   const [open, setOpen] = useState<MediaItem | null>(null);
 
   const mine = history.filter((h) => inScope(sourceId, h.item.sourceId));
-  const continueVod = mine.filter((h) => h.item.type !== "live" && h.position && h.duration && h.position / h.duration < 0.95);
+  // 2.0.27: de cada serie sólo se muestra el último capítulo que se vio (el historial va del más
+  // reciente al más antiguo); si ese capítulo se terminó, la serie no sale aquí.
+  const continueVod = useMemo(() => {
+    const seen = new Set<string>();
+    const out: typeof mine = [];
+    for (const h of mine) {
+      if (h.item.type === "live") continue;
+      const group = h.item.type === "episode" ? h.item.seriesKey || `title:${h.item.seriesTitle || h.item.title}` : h.item.key;
+      if (seen.has(group)) continue;
+      seen.add(group);
+      if (h.position && h.duration && h.position / h.duration < 0.95) out.push(h);
+    }
+    return out;
+  }, [history, sourceId]);
   const recentLive = mine.filter((h) => h.item.type === "live").slice(0, 16);
   const favs = favorites.filter((f) => inScope(sourceId, f.sourceId));
   const favKeys = useMemo(() => new Set(favorites.map((f) => f.key)), [favorites]);
@@ -260,6 +273,20 @@ function Home() {
     { to: "/movies", icon: Film, label: "Películas" },
     { to: "/series", icon: Clapperboard, label: "Series" },
   ];
+  // 2.0.27: un capítulo de «Continuar viendo» se abre con el resto de la serie, para poder pasar
+  // al capítulo anterior o siguiente desde el reproductor.
+  const resuming = useRef(false);
+  const resumeItem = async (i: MediaItem) => {
+    if (i.type !== "episode") return play(i);
+    if (resuming.current) return;
+    resuming.current = true;
+    try {
+      const q = await episodeQueue(i);
+      play(i, q);
+    } finally {
+      resuming.current = false;
+    }
+  };
   const openItem = (i: MediaItem) => (i.type === "live" ? play(i, catalog.live) : setOpen(i));
 
   return (
@@ -280,7 +307,7 @@ function Home() {
       {continueVod.length > 0 && (
         <Shelf title="Continuar viendo" icon={Play}>
           {continueVod.map((h) => (
-            <PosterSlot key={h.item.key} item={h.item} progress={(h.position! / h.duration!) * 100} onOpen={(i) => play(i)} />
+            <PosterSlot key={h.item.key} item={h.item} progress={(h.position! / h.duration!) * 100} onOpen={(i) => resumeItem(i)} />
           ))}
         </Shelf>
       )}
