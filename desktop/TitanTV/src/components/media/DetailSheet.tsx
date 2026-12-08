@@ -32,6 +32,38 @@ export function detailTarget(item: MediaItem): { item: MediaItem; season?: numbe
   return { item };
 }
 
+/**
+ * 2.0.27: lista de capítulos de la serie de un capítulo, para poder pasar al anterior / siguiente
+ * cuando se abre desde «Continuar viendo». Si tarda o falla, sólo ese capítulo.
+ */
+export async function episodeQueue(ep: MediaItem): Promise<MediaItem[]> {
+  if (ep.type !== "episode") return [];
+  const t = detailTarget(ep);
+  const st = useApp.getState();
+  const source = st.sources.find((x) => x.id === ep.sourceId);
+  if (!t || !source) return [];
+  const p =
+    source.kind === "xtream"
+      ? xtreamEpisodes(source as XtreamSource, t.item)
+      : source.kind === "jellyfin"
+        ? jellyfinEpisodes(source as JellyfinSource, t.item)
+        : Promise.resolve(st.catalog?.episodesBySeries?.[t.item.key] ?? []);
+  try {
+    const eps = await Promise.race([p, new Promise<MediaItem[]>((r) => setTimeout(() => r([]), 6000))]);
+    if (!eps.length) return [];
+    const i = eps.findIndex((x) => x.key === ep.key || (!!ep.url && x.url === ep.url));
+    if (i >= 0) {
+      const out = eps.slice();
+      out[i] = { ...eps[i], ...ep }; // el mismo objeto que hay en el historial
+      return out;
+    }
+    const j = eps.findIndex((x) => x.season === ep.season && x.episode === ep.episode);
+    return j >= 0 ? eps.map((x, k) => (k === j ? ep : x)) : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Ficha abierta desde el reproductor, disponible en cualquier pantalla. */
 export function GlobalDetail() {
   const detail = useApp((s) => s.detail);
