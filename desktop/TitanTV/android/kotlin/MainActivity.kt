@@ -12,10 +12,33 @@ import androidx.activity.enableEdgeToEdge
 
 class MainActivity : TauriActivity() {
     private var web: WebView? = null
+    private var splash: TitanSplash? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        showSplash()
+    }
+
+    // Logo animado al abrir la app, en nativo y encima de todo (también del WebView, que se coloca
+    // después dentro del contenido). Se ve desde el primer fotograma cada vez que se abre Titan TV.
+    private fun showSplash() {
+        try {
+            val s = TitanSplash(this) { splash = null; ensureWeb() }
+            splash = s
+            (window.decorView as ViewGroup).addView(s, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            // El reloj arranca cuando el WebView ya está creado (crearlo ocupa el hilo principal unos
+            // instantes y la animación daría un tirón). Respaldo por si no llega el aviso.
+            s.postDelayed({ s.start() }, 1_500)
+        } catch (e: Exception) {
+            Log.w("TitanSplash", "sin presentación", e)
+            splash = null
+        }
+    }
+
+    /** La página web ya pintó su primera pantalla (puente TitanNative.appReady). */
+    fun onAppReady() {
+        splash?.markAppReady()
     }
 
     // Wry lo llama al crear el WebView, antes de cargar la página: aquí se registra el
@@ -23,6 +46,7 @@ class MainActivity : TauriActivity() {
     // flechas del mando del Fire TV no llegan a la página).
     override fun onWebViewCreate(webView: WebView) {
         attach(webView)
+        splash?.let { s -> webView.post { s.post { s.start() } } }
     }
 
     private fun attach(w: WebView) {
@@ -63,6 +87,13 @@ class MainActivity : TauriActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Durante la presentación, cualquier tecla del mando la salta (y no llega a la página).
+        splash?.let { s ->
+            if (s.isActive) {
+                if (event.action == KeyEvent.ACTION_DOWN) s.skip()
+                return true
+            }
+        }
         // Teclas multimedia del mando: se convierten en eventos de teclado para la página.
         // OK/centro NO se intercepta: el WebView lo entrega como Enter y pulsa botones y enlaces.
         val remoteKey = when (event.keyCode) {

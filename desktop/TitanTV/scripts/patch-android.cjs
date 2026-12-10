@@ -132,9 +132,15 @@ if (!mainKt) {
 }
 const pkg = (fs.readFileSync(mainKt, "utf8").match(/^package\s+([\w.]+)/m) || [])[1] || "com.titantv.app";
 const tplDir = path.join(__dirname, "..", "android", "kotlin");
-for (const f of ["MainActivity.kt", "TitanNativeBridge.kt", "TitanPlayerActivity.kt", "TitanUpdater.kt", "TitanNet.kt", "TitanIcons.kt"]) {
+for (const f of ["MainActivity.kt", "TitanNativeBridge.kt", "TitanPlayerActivity.kt", "TitanUpdater.kt", "TitanNet.kt", "TitanIcons.kt", "TitanSplash.kt"]) {
   const src = fs.readFileSync(path.join(tplDir, f), "utf8").replace(/__PKG__/g, pkg);
   fs.writeFileSync(path.join(path.dirname(mainKt), f), src);
+}
+// Letra del logotipo (Audiowide) para la presentación nativa del logo.
+{
+  const assets = path.join(__dirname, "..", "src-tauri", "gen", "android", "app", "src", "main", "assets");
+  fs.mkdirSync(assets, { recursive: true });
+  fs.copyFileSync(path.join(__dirname, "..", "android", "assets", "titan_display.ttf"), path.join(assets, "titan_display.ttf"));
 }
 x = fs.readFileSync(manifest, "utf8");
 if (!x.includes("TitanPlayerActivity")) {

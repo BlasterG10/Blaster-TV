@@ -25,6 +25,14 @@ class TitanNativeBridge(activity: Activity, webView: WebView) {
     @JavascriptInterface
     fun version(): Int = 1
 
+    // La página ya pintó su primera pantalla: la presentación del logo puede apagarse.
+    @Keep
+    @JavascriptInterface
+    fun appReady() {
+        val a = act.get() as? MainActivity ?: return
+        a.runOnUiThread { a.onAppReady() }
+    }
+
     // La app web devuelve la guía (programa actual y siguiente) de un canal.
     @Keep
     @JavascriptInterface

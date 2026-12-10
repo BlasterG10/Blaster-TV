@@ -167,7 +167,32 @@ function makeRenderer(root: HTMLElement) {
   };
 }
 
+// En Android / Fire TV la presentación la dibuja la app nativa (TitanSplash.kt), fluida aunque la
+// página esté cargando. Aquí solo se le avisa de que la primera pantalla ya está pintada.
+type SplashNative = { TitanNative?: { appReady?: () => void } };
+const nativeSplash = (): boolean => typeof (window as unknown as SplashNative).TitanNative?.appReady === "function";
+
 export function SplashIntro() {
+  const native = nativeSplash();
+  useEffect(() => {
+    if (!native) return;
+    // Dos fotogramas: React ya montó y el navegador pintó la primera pantalla.
+    const r = requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        try {
+          (window as unknown as SplashNative).TitanNative?.appReady?.();
+        } catch {
+          /* sin puente */
+        }
+      }),
+    );
+    return () => cancelAnimationFrame(r);
+  }, [native]);
+  if (native) return null;
+  return <WebSplash />;
+}
+
+function WebSplash() {
   const [show, setShow] = useState(() => {
     try {
       return !sessionStorage.getItem("titan.intro");

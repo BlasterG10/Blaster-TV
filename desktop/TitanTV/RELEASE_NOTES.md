@@ -1,3 +1,11 @@
+# Titan TV 2.0.28
+
+- **Logo animado fluido al abrir:** en Fire TV / Android la presentación del logo ahora la dibuja la app nativa, encima de la página, en vez de un SVG movido por JavaScript. Ya no se congela mientras la app arranca y carga el catálogo por detrás.
+  - Se ve desde el primer instante cada vez que se abre Titan TV (sin pantalla negra antes).
+  - Si el sistema va ocupado un momento, la animación sigue continua en vez de dar saltos.
+  - Al terminar, espera a que la pantalla de inicio esté pintada para no mostrar un fondo vacío. Cualquier tecla del mando la salta.
+- URL estable para Downloader: https://github.com/BlasterG10/Blaster-TV/releases/latest/download/app-universal-release.apk
+
 # Titan TV 2.0.25
 
 - **Sigue donde lo dejaste:** al salir de una película o capítulo y volver a abrirlo, arranca en el mismo punto, no desde el principio.
