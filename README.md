@@ -25,3 +25,9 @@ Para consultar películas, configurar la variable de entorno `OMDB_API_KEY`. Las
 ## Memoria obligatoria del proyecto
 
 Antes de cada intervención técnica, leer [PROJECT_MEMORY.md](PROJECT_MEMORY.md). Este documento mantiene las decisiones, el estado, los requisitos y el historial del proyecto.
+
+## Titan TV para Windows y Android
+
+El proyecto multiplataforma Titan TV está en [`desktop/TitanTV`](desktop/TitanTV/README.md). El instalador de Windows 2.0.3 está en [`desktop/TitanTV/releases`](desktop/TitanTV/releases/). Las etiquetas `titan-tv-v*` compilan Windows y Android y publican los instaladores como una versión de GitHub.
+
+Las actualizaciones mantienen las fuentes Xtream, incluidas sus credenciales, junto con favoritos, historial y ajustes. No cambies el identificador Tauri `com.titantv.app` ni la clave de almacenamiento `titan-tv` sin una migración de datos.

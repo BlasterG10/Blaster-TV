@@ -1,0 +1,223 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* Titan TV — sistema visual tomado de TeleDrive (tokens Material / AMOLED) */
+
+@custom-variant dark (&:is(.dark *));
+/* Estilos sólo para televisores (Fire TV / Android TV): data-device="tv" en <html> */
+@custom-variant tv (&:where([data-device="tv"] *));
+
+@theme inline {
+  --font-sans: "Google Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-heading: var(--font-sans);
+  --color-surface: var(--surface);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --color-hover: var(--hover);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+}
+
+:root {
+  color-scheme: light;
+  --background: #f8fafd;
+  --foreground: #1f1f1f;
+  --surface: #ffffff;
+  --card: #ffffff;
+  --card-foreground: #1f1f1f;
+  --popover: #ffffff;
+  --popover-foreground: #1f1f1f;
+  --primary: #0b57d0;
+  --primary-foreground: #ffffff;
+  --secondary: #edf2fc;
+  --secondary-foreground: #041e49;
+  --muted: #f0f4f9;
+  --muted-foreground: #444746;
+  --accent: #c2e7ff;
+  --accent-foreground: #001d35;
+  --hover: #e9eef6;
+  --destructive: #b3261e;
+  --border: #e0e3e7;
+  --input: #edf2fc;
+  --ring: #0b57d0;
+  --radius: 0.75rem;
+
+  --sidebar-width: 256px;
+  --topbar-height: 64px;
+  --mobile-nav-height: 60px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #000000;
+  --foreground: #e3e3e3;
+  --surface: #0a0a0a;
+  --card: #111214;
+  --card-foreground: #e3e3e3;
+  --popover: #141518;
+  --popover-foreground: #e3e3e3;
+  --primary: #a8c7fa;
+  --primary-foreground: #003258;
+  --secondary: #141414;
+  --secondary-foreground: #c4c7c5;
+  --muted: #141414;
+  --muted-foreground: #8e918f;
+  --accent: #004a77;
+  --accent-foreground: #c2e7ff;
+  --hover: #161719;
+  --destructive: #f2b8b5;
+  --border: rgba(255, 255, 255, 0.06);
+  --input: #161719;
+  --ring: #a8c7fa;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+  }
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #dadce0;
+    border-radius: 9999px;
+  }
+  .dark ::-webkit-scrollbar-thumb {
+    background: #25272a;
+  }
+  ::selection {
+    background: #c2e7ff;
+    color: #001d35;
+  }
+  /* Foco visible grande para mando a distancia / Fire TV */
+  [data-focusable]:focus-visible,
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+.poster-fade {
+  mask-image: linear-gradient(to bottom, black 65%, transparent);
+}
+
+/* ── Mando a distancia ────────────────────────────────────────────────────────
+   Margen al desplazar: el elemento enfocado nunca queda pegado al borde y se ve
+   lo que viene después. */
+:where(button, a[href], input, select, [data-focusable]) {
+  scroll-margin: 3.5rem 2rem;
+}
+
+/* En la TV no hay ratón: el foco se marca SIEMPRE (no sólo con :focus-visible),
+   con un anillo grueso y un fondo para verlo bien a 3 metros. */
+[data-device="tv"] :is(button, a[href], input, select, [data-focusable]):focus {
+  outline: 4px solid var(--ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 7px color-mix(in srgb, var(--ring) 28%, transparent);
+}
+/* Elementos sin fondo propio (filas, enlaces del menú): un fondo suave al enfocarlos.
+   Los botones con color propio (p. ej. "Añadir fuente") lo conservan y sólo llevan el anillo. */
+[data-device="tv"] :is(button, a[href], [data-focusable]):focus:not([data-nav-active="true"]):not([aria-current="page"]):not([class*="bg-"]) {
+  background-color: var(--hover);
+}
+[data-device="tv"] :is(button, a[href], [data-focusable])[class*="bg-"]:focus {
+  filter: brightness(1.12);
+}
+/* Tarjetas de póster: se agrandan al enfocarlas (como en Fire TV) */
+[data-device="tv"] .group:focus img,
+[data-device="tv"] .group:focus > div:first-child {
+  transform: scale(1.04);
+}
+/* Dentro del reproductor (fondo negro) el anillo es claro */
+[data-device="tv"] .player-root :is(button, input, select):focus {
+  outline-color: #ffffff;
+  background-color: rgb(255 255 255 / 0.22);
+}
+/* Menos animaciones en la TV: el Fire TV Stick va más fluido */
+[data-device="tv"] .backdrop-blur-sm,
+[data-device="tv"] .backdrop-blur,
+[data-device="tv"] .backdrop-blur-xl {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+/* Fondos desenfocados (muy costosos para la GPU del Fire TV Stick): se ocultan en la TV */
+[data-device="tv"] img.blur-xl,
+[data-device="tv"] img.blur-2xl {
+  display: none;
+}
+/* Cuadrícula de pósteres en la TV: 5–6 por fila para que quepan en pantalla */
+[data-device="tv"] .vod-grid {
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+}
+
+/* Letra del logotipo Titan TV (Audiowide, SIL Open Font License) */
+@font-face {
+  font-family: "Titan Display";
+  src: url("./assets/fonts/audiowide.woff2") format("woff2");
+  font-display: swap;
+}
+.titan-word {
+  font-family: "Titan Display", system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  background: linear-gradient(180deg, #1b2a44, #34598a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.dark .titan-word {
+  background: linear-gradient(180deg, #ffffff, #ddebff 55%, #8fb4e6);
+  -webkit-background-clip: text;
+  background-clip: text;
+  filter: drop-shadow(0 0 6px rgba(70, 185, 245, 0.45));
+}
+.titan-word-tv {
+  background: linear-gradient(90deg, #66f0d2, #46b9f5 50%, #7566ff);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
