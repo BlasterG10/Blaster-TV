@@ -21,7 +21,7 @@
     <Rectangle id="blackout" width="1280" height="720" color="0x000000FF"/>
     <Video id="video" width="1280" height="720" enableUI="false"/>
 
-    <Label id="errorLabel" width="1000" height="80" translation="[140,300]" horizAlign="center" vertAlign="center"
+    <Label id="errorLabel" width="700" height="120" translation="[520,200]" horizAlign="center" vertAlign="center"
            wrap="true" font="font:MediumSystemFont" color="0xE3E3E3FF" visible="false"/>
 
     <!-- Barra flotante -->
@@ -48,5 +48,6 @@
     </Group>
 
     <Timer id="hideTimer" duration="6" repeat="false"/>
+    <Timer id="stallTimer" duration="10" repeat="false"/>
   </children>
 </component>

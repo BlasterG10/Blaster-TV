@@ -16,12 +16,18 @@ sub init()
     m.items = []
     m.index = 0
     m.epgText = {}
-    m.retried = false
+    m.attempts = []
+    m.attempt = 0
     m.lastSaved = 0
     m.fromStart = false
     m.resumeAt = 0
 
     m.hideTimer.observeField("fire", "onHideTimer")
+    m.stallTimer = m.top.findNode("stallTimer")
+    m.stallTimer.observeField("fire", "onStallTimer")
+    ' Certificados para servidores https.
+    m.video.setCertificatesFile("common:/certs/ca-bundle.crt")
+    m.video.initClientCertificates()
     m.video.observeField("state", "onVideoState")
     m.video.observeField("position", "onVideoPosition")
     m.guideList.observeField("itemSelected", "onGuideSelected")
@@ -73,7 +79,8 @@ end sub
 
 sub PlayCurrent()
     item = m.items[m.index]
-    m.retried = false
+    m.attempts = VS_Attempts(item)
+    m.attempt = 0
     m.resumeAt = 0
     if not m.fromStart and (item.kind = "Movie" or item.kind = "Episode")
         point = SS_ResumeOf(SS_LoadResume(), item)
@@ -81,7 +88,7 @@ sub PlayCurrent()
     end if
     m.fromStart = false
     m.lastSaved = m.resumeAt
-    StartStream(item, VS_StreamFormat(item))
+    StartAttempt(item)
     m.errorLabel.visible = false
     m.guideList.jumpToItem = m.index
     MarkCurrentInGuide()
@@ -90,16 +97,73 @@ sub PlayCurrent()
     m.top.nowPlaying = item
 end sub
 
-sub StartStream(item as Object, format as String)
+' Como Titan TV en Fire TV: los canales Xtream se piden primero como flujo .ts continuo (arranca
+' más rápido y lo aceptan más servidores), y si falla o tarda más de 10 s se prueba la siguiente
+' forma (HLS .m3u8, sin extensión). La que funciona se recuerda para esa fuente.
+function VS_Attempts(item as Object) as Object
+    url = item.url
+    path = MK_PathOf(url)
+    list = []
+    if item.kind = "Live" and Instr(1, url, "/live/") > 0 and right(path, 5) = ".m3u8"
+        base = left(url, Len(url) - 5)
+        q = Instr(1, url, "?")
+        if q = 0
+            variants = [
+                { url: base + ".ts", format: "ts", tag: "ts" }
+                { url: url, format: "hls", tag: "hls" }
+                { url: base, format: "ts", tag: "raw" }
+            ]
+            preferred = SS_Section().Read("variant_" + item.sourceId)
+            for each v in variants
+                if v.tag = preferred then list.Push(v)
+            end for
+            for each v in variants
+                if v.tag <> preferred then list.Push(v)
+            end for
+            return list
+        end if
+    end if
+    first = VS_StreamFormat(item)
+    list.Push({ url: url, format: first, tag: "" })
+    alternative = "hls"
+    if first = "hls" then alternative = "ts"
+    if item.kind <> "Live" and first <> "mp4" then alternative = "mp4"
+    list.Push({ url: url, format: alternative, tag: "" })
+    return list
+end function
+
+sub StartAttempt(item as Object)
+    a = m.attempts[m.attempt]
+    StartStream(item, a.url, a.format)
+end sub
+
+' Pasa a la siguiente forma de pedir el vídeo. Devuelve false si ya no quedan.
+function NextAttempt() as Boolean
+    if m.attempt + 1 >= m.attempts.Count() then return false
+    m.attempt = m.attempt + 1
+    StartAttempt(m.items[m.index])
+    return true
+end function
+
+sub onStallTimer()
+    if m.video.state = "playing" or m.video.state = "paused" then return
+    if not NextAttempt() then m.stallTimer.control = "stop"
+end sub
+
+sub StartStream(item as Object, url as String, format as String)
     content = CreateObject("roSGNode", "ContentNode")
-    content.url = item.url
+    content.url = url
     content.title = item.name
     content.streamFormat = format
+    ' User-Agent tipo VLC, como Titan en Windows/Android: muchos paneles IPTV rechazan el de Roku.
+    content.HttpHeaders = ["User-Agent: VLC/3.0.20 LibVLC/3.0.20"]
     content.live = (item.kind = "Live")
     if m.resumeAt > 0 then content.PlayStart = m.resumeAt
     m.currentFormat = format
     m.video.content = content
     m.video.control = "play"
+    m.stallTimer.control = "stop"
+    m.stallTimer.control = "start"
 end sub
 
 function VS_StreamFormat(item as Object) as String
@@ -118,15 +182,8 @@ sub onVideoState()
     state = m.video.state
     if state = "error"
         item = m.items[m.index]
-        ' Muchos paneles IPTV sirven .ts y HLS indistintamente: se prueba el otro formato una vez.
-        if not m.retried
-            m.retried = true
-            alternative = "hls"
-            if m.currentFormat = "hls" then alternative = "ts"
-            if item.kind <> "Live" and m.currentFormat <> "mp4" then alternative = "mp4"
-            StartStream(item, alternative)
-            return
-        end if
+        if NextAttempt() then return
+        m.stallTimer.control = "stop"
         m.errorLabel.text = "No se pudo reproducir «" + item.name + "»." + Chr(10) + m.video.errorMsg
         m.errorLabel.visible = true
         ShowOverlay(true)
@@ -134,7 +191,20 @@ sub onVideoState()
         m.barEpg.text = "Cargando..."
         ShowOverlay(true)
     else if state = "playing"
+        m.stallTimer.control = "stop"
         m.errorLabel.visible = false
+        ' Recordar la forma que funcionó con esta fuente.
+        if m.attempts.Count() > m.attempt
+            tag = m.attempts[m.attempt].tag
+            item = m.items[m.index]
+            if tag <> "" and item.sourceId <> invalid
+                sec = SS_Section()
+                if sec.Read("variant_" + item.sourceId) <> tag
+                    sec.Write("variant_" + item.sourceId, tag)
+                    sec.Flush()
+                end if
+            end if
+        end if
         UpdateBar()
         if m.resumeAt > 0
             m.barHint.text = "Siguiendo desde " + VS_Clock(m.resumeAt) + "   ·   Botón Repetir para empezar desde el principio"
@@ -327,6 +397,7 @@ sub Seek(delta as Integer)
 end sub
 
 sub Close()
+    m.stallTimer.control = "stop"
     SaveCurrentPoint()
     HideOverlay()
     m.video.control = "stop"
