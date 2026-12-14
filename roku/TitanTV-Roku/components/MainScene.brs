@@ -32,6 +32,14 @@ sub init()
     end for
     m.navList.content = navContent
 
+    ' Mientras se ve la presentación, las cargas trabajan en segundo plano pero no entregan
+    ' resultados (LoaderTask espera): así la animación no se congela.
+    m.global.addFields({ introRunning: true })
+    m.intro = m.top.findNode("intro")
+    m.intro.observeField("finished", "onIntroFinished")
+    m.introGuard = m.top.findNode("introGuard")
+    m.introGuard.observeField("fire", "onIntroFinished")
+    m.introGuard.control = "start"
     SS_MigrateFromMagis()
     m.sources = SS_LoadSources()
     m.resume = SS_LoadResume()
@@ -89,7 +97,15 @@ sub init()
         ShowSection("home")
         LoadAllSources(false)
     end if
-    m.categoryList.setFocus(true)
+    m.intro.setFocus(true)
+end sub
+
+sub onIntroFinished()
+    if not m.global.introRunning then return
+    m.introGuard.control = "stop"
+    if m.intro.visible then m.intro.skip = true
+    m.global.introRunning = false
+    if not m.player.visible then m.categoryList.setFocus(true)
 end sub
 
 ' ======================================================================

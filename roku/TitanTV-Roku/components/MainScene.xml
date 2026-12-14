@@ -50,6 +50,10 @@
     <!-- Reproductor (encima de todo) -->
     <VideoScreen id="player" visible="false"/>
 
+    <!-- Presentación animada del logo (encima de todo al abrir) -->
+    <IntroScreen id="intro"/>
+    <Timer id="introGuard" duration="7" repeat="false"/>
+
     <Timer id="categoryTimer" duration="0.25" repeat="false"/>
     <Timer id="epgTimer" duration="0.8" repeat="false"/>
     <Timer id="rebuildTimer" duration="0.5" repeat="false"/>

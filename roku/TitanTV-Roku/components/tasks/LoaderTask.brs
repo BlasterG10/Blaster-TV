@@ -38,6 +38,12 @@ sub runRequest()
         if not login.ok then out.error = login.message
     end if
 
+    ' No entregar nada mientras se ve la presentación del logo (máximo 8 s).
+    waited = 0
+    while m.global.introRunning = true and waited < 8000
+        sleep(50)
+        waited = waited + 50
+    end while
     m.top.result = out
 end sub
 

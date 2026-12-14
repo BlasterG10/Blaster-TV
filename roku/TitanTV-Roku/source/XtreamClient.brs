@@ -215,7 +215,7 @@ end function
 ' Un Roku tiene poca memoria: con catálogos enormes (decenas de miles de películas) la app se
 ' quedaba colgada al pasarlos a la pantalla. Se guardan solo los más recientes.
 function XC_MaxVodItems() as Integer
-    return 8000
+    return 6000
 end function
 
 function XC_KeepNewest(items as Object) as Object
