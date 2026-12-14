@@ -45,12 +45,13 @@ sub init()
     m.resume = SS_LoadResume()
     m.favs = SS_LoadFavorites()
     ' El catálogo completo vive en CatalogTask (otro hilo); aquí solo lo que se ve.
-    m.catalog = CreateObject("roSGNode", "CatalogTask")
-    m.catalog.observeField("response", "onCatalogResponse")
-    m.catalog.observeField("ready", "onCatalogReady")
-    m.catReady = false
-    m.catQueue = []
-    m.catalog.control = "RUN"
+    m.catRestarts = 0
+    m.waitingView = false
+    StartCatalog()
+    m.catWatch = CreateObject("roSGNode", "Timer")
+    m.catWatch.duration = 8
+    m.catWatch.repeat = false
+    m.catWatch.observeField("fire", "onCatalogWatch")
     m.catToken = 0
     m.viewToken = -1
     m.categoryToken = -1
@@ -212,6 +213,61 @@ end sub
 '  Catálogo (CatalogTask): peticiones y respuestas
 ' ======================================================================
 
+sub StartCatalog()
+    m.catalog = CreateObject("roSGNode", "CatalogTask")
+    m.catalog.observeField("response", "onCatalogResponse")
+    m.catalog.observeField("ready", "onCatalogReady")
+    m.catalog.observeField("state", "onCatalogState")
+    m.catReady = false
+    m.catQueue = []
+    m.catalog.control = "RUN"
+end sub
+
+' Si el hilo del catálogo se detiene por un error, se vuelve a crear y se le pasa otra vez todo.
+sub onCatalogState()
+    state = m.catalog.state
+    if state = "stop" or state = "done"
+        print "[TitanTV] catálogo detenido: "; state
+        RestartCatalog("El catálogo se detuvo; volviendo a cargar...")
+    end if
+end sub
+
+sub RestartCatalog(message as String)
+    if m.catRestarts >= 3
+        SetStatus("El catálogo no responde. Sal de la app y vuelve a entrar.")
+        return
+    end if
+    m.catRestarts = m.catRestarts + 1
+    SetStatus(message)
+    loaded = []
+    for each key in m.loadedKinds
+        loaded.Push(key)
+    end for
+    m.catalog.unobserveField("state")
+    StartCatalog()
+    SendSourcesToCatalog()
+    m.pendingLoads = 0
+    for each key in loaded
+        bar = Instr(1, key, "|")
+        m.pendingLoads = m.pendingLoads + 1
+        SendCatalog({ cmd: "load", sourceId: left(key, bar - 1), kind: Mid(key, bar + 1) })
+    end for
+    if m.section <> "" then RefreshView(false)
+end sub
+
+' Vigilancia: si una vista no llega en 8 s y el hilo del catálogo ya no está funcionando, se
+' vuelve a crear. Si sigue funcionando (está preparando una lista grande), se espera.
+sub onCatalogWatch()
+    if not m.waitingView then return
+    print "[TitanTV] vista pendiente; estado del catálogo: "; m.catalog.state
+    if m.catalog.state <> "run"
+        RestartCatalog("El catálogo se detuvo; volviendo a cargar...")
+        return
+    end if
+    SetStatus("Preparando la lista...")
+    m.catWatch.control = "start"
+end sub
+
 ' Hasta que el hilo del catálogo está escuchando, las peticiones esperan en una cola.
 sub SendCatalog(req as Object)
     if m.catReady
@@ -251,7 +307,7 @@ sub RefreshView(keepPosition as Boolean)
         return
     end if
     m.restore = invalid
-    category = invalid
+    category = ""
     if keepPosition and m.view <> invalid and m.view.mode = "list"
         if m.renderedCategory >= 0 and m.renderedCategory < m.shownCategories.Count()
             category = m.shownCategories[m.renderedCategory]
@@ -267,6 +323,9 @@ sub RefreshView(keepPosition as Boolean)
         m.emptyHint.visible = true
     end if
     m.viewToken = NextToken()
+    m.waitingView = true
+    m.catWatch.control = "stop"
+    m.catWatch.control = "start"
     SendCatalog({ cmd: "view", token: m.viewToken, section: m.section, query: m.searchQuery, hasSources: (m.sources.Count() > 0), loading: IsLoadingAnything(), category: category })
 end sub
 
@@ -275,6 +334,8 @@ sub onCatalogResponse(event as Object)
     if data = invalid or data.cmd = invalid then return
     if data.cmd = "view"
         if data.token <> m.viewToken or data.section <> m.section or m.seriesContext <> invalid then return
+        m.waitingView = false
+        m.catWatch.control = "stop"
         m.view = data
         ApplyView(m.restore <> invalid)
         m.restore = invalid
@@ -291,7 +352,7 @@ sub onCatalogResponse(event as Object)
         if series <> invalid then EnterSeries(series, data.items)
     else if data.cmd = "find"
         if data.token <> m.findToken then return
-        if data.item <> invalid and Len(m.pendingDeepLink) > 0
+        if data.found and Len(m.pendingDeepLink) > 0
             m.pendingDeepLink = ""
             PlayFrom([data.item], 0)
         end if

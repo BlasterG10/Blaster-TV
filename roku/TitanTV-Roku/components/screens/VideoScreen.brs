@@ -125,16 +125,35 @@ function VS_Attempts(item as Object) as Object
     end if
     first = VS_StreamFormat(item)
     list.Push({ url: url, format: first, tag: "" })
+    if item.kind <> "Live"
+        ' Películas y capítulos: algunos servidores rechazan el User-Agent de VLC y otros el de
+        ' Roku; y muchos paneles Xtream también los sirven como HLS (.m3u8).
+        list.Push({ url: url, format: first, tag: "", rokuAgent: true })
+        dot = 0
+        for i = Len(path) to 1 step -1
+            if Mid(path, i, 1) = "."
+                dot = i
+                exit for
+            end if
+            if Mid(path, i, 1) = "/" then exit for
+        end for
+        isXtream = Instr(1, url, "/movie/") > 0 or Instr(1, url, "/series/") > 0
+        if isXtream and dot > 0 and Instr(1, url, "?") = 0
+            list.Push({ url: left(url, Len(url) - (Len(path) - dot + 1)) + ".m3u8", format: "hls", tag: "" })
+        end if
+        if first <> "mp4" then list.Push({ url: url, format: "mp4", tag: "" })
+        return list
+    end if
     alternative = "hls"
     if first = "hls" then alternative = "ts"
-    if item.kind <> "Live" and first <> "mp4" then alternative = "mp4"
     list.Push({ url: url, format: alternative, tag: "" })
     return list
 end function
 
 sub StartAttempt(item as Object)
     a = m.attempts[m.attempt]
-    StartStream(item, a.url, a.format)
+    print "[TitanTV] intento "; m.attempt + 1; " de "; m.attempts.Count(); ": "; a.format; " "; a.url
+    StartStream(item, a.url, a.format, (a.rokuAgent = true))
 end sub
 
 ' Pasa a la siguiente forma de pedir el vídeo. Devuelve false si ya no quedan.
@@ -150,13 +169,13 @@ sub onStallTimer()
     if not NextAttempt() then m.stallTimer.control = "stop"
 end sub
 
-sub StartStream(item as Object, url as String, format as String)
+sub StartStream(item as Object, url as String, format as String, rokuAgent as Boolean)
     content = CreateObject("roSGNode", "ContentNode")
     content.url = url
     content.title = item.name
     content.streamFormat = format
     ' User-Agent tipo VLC, como Titan en Windows/Android: muchos paneles IPTV rechazan el de Roku.
-    content.HttpHeaders = ["User-Agent: VLC/3.0.20 LibVLC/3.0.20"]
+    if not rokuAgent then content.HttpHeaders = ["User-Agent: VLC/3.0.20 LibVLC/3.0.20"]
     content.live = (item.kind = "Live")
     if m.resumeAt > 0 then content.PlayStart = m.resumeAt
     m.currentFormat = format
@@ -184,7 +203,11 @@ sub onVideoState()
         item = m.items[m.index]
         if NextAttempt() then return
         m.stallTimer.control = "stop"
-        m.errorLabel.text = "No se pudo reproducir «" + item.name + "»." + Chr(10) + m.video.errorMsg
+        detail = m.video.errorMsg
+        code = m.video.errorCode
+        if code <> invalid then detail = detail + " (código " + Str(code).Trim() + ")"
+        print "[TitanTV] error de vídeo: "; m.video.errorStr
+        m.errorLabel.text = "No se pudo reproducir «" + item.name + "». Se probaron " + Str(m.attempts.Count()).Trim() + " formas." + Chr(10) + detail
         m.errorLabel.visible = true
         ShowOverlay(true)
     else if state = "buffering"

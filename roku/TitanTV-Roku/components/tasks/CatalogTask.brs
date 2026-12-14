@@ -28,12 +28,20 @@ sub CT_Run()
     m.query = ""
     m.hasSources = true
     m.loadingAny = false
+    m.pendingBuild = []
     m.top.ready = true
     while true
-        msg = wait(0, port)
+        ' Si no llega nada en 0,3 s, aprovecha para dejar agrupada una sección pendiente.
+        msg = wait(300, port)
         if type(msg) = "roSGNodeEvent"
             req = msg.getData()
             if req <> invalid and req.cmd <> invalid then CT_Handle(req)
+        else if msg = invalid and m.pendingBuild.Count() > 0
+            section = m.pendingBuild.Shift()
+            if not m.cache.DoesExist(section)
+                view = BuildView(section)
+                if view.categories.Count() > 0 then m.cache[section] = view
+            end if
         end if
     end while
 end sub
@@ -76,7 +84,9 @@ sub CT_Load(req as Object)
         if req.kind = "Movie" or req.kind = "Series" then items = XC_KeepNewest(items)
         if not m.data.DoesExist(req.sourceId) then m.data[req.sourceId] = {}
         m.data[req.sourceId][req.kind] = items
-        m.cache = {}
+        for each section in CT_SectionsFor(req.kind)
+            m.cache.Delete(section)
+        end for
         total = 0
         for each item in items
             if item.kind <> "Episode" then total = total + 1
@@ -97,7 +107,22 @@ sub CT_Load(req as Object)
         end if
     end if
     CT_Reply(out)
+    ' Se deja agrupada ya la sección correspondiente, mientras el usuario está en otra pantalla:
+    ' así al entrar aparece al instante.
+    if entry <> invalid
+        for each section in CT_SectionsFor(req.kind)
+            m.pendingBuild.Push(section)
+        end for
+    end if
 end sub
+
+function CT_SectionsFor(kind as String) as Object
+    sections = []
+    if kind = "Live" or kind = "M3U" then sections.Push("live")
+    if kind = "Movie" or kind = "M3U" then sections.Push("movie")
+    if kind = "Series" or kind = "M3U" then sections.Push("series")
+    return sections
+end function
 
 ' Listas de las fuentes activas (referencias, sin copiar).
 function ActiveLists() as Object
@@ -151,7 +176,7 @@ sub CT_View(req as Object)
         counts.Push(view.byCategory[name].Count())
     end for
     index = 0
-    if req.category <> invalid
+    if Len(TextOf(req.category)) > 0
         for i = 0 to view.categories.Count() - 1
             if view.categories[i] = req.category then index = i
         end for
@@ -197,7 +222,11 @@ sub CT_Find(req as Object)
         end for
         if found <> invalid then exit for
     end for
-    CT_Reply({ cmd: "find", token: req.token, item: found })
+    if found = invalid
+        CT_Reply({ cmd: "find", token: req.token, found: false })
+    else
+        CT_Reply({ cmd: "find", token: req.token, found: true, item: found })
+    end if
 end sub
 
 ' ======================================================================
@@ -219,9 +248,24 @@ function BuildView(section as String) as Object
     if section = "live" or section = "movie" or section = "series"
         kind = KindForSection(section)
         view = NewView(SectionLabel(section), "", "")
+        groups = view.byCategory
+        names = view.categories
         for each list in ActiveLists()
             for each item in list
-                if item.kind = kind then AddToCategory(view, item.category, item)
+                if item.kind = kind
+                    name = TextOf(item.category)
+                    group = groups[name]
+                    if group = invalid
+                        if Len(name) = 0 then name = "General"
+                        group = groups[name]
+                        if group = invalid
+                            group = []
+                            groups[name] = group
+                            names.Push(name)
+                        end if
+                    end if
+                    group.Push(item)
+                end if
             end for
         end for
         view.categories.Sort("i")
@@ -237,11 +281,20 @@ function BuildView(section as String) as Object
     if section = "favorites"
         view = NewView("Favoritos", "Tus canales, películas y series guardados   ·   * quitar", "Todavía no tienes favoritos. Pulsa * sobre cualquier canal, película o serie para guardarlo aquí.")
         temp = NewView("", "", "")
-        for each list in ActiveLists()
-            for each item in list
-                if IsFav(item) and item.kind <> "Episode" then AddToCategory(temp, KindLabel(item.kind), item)
-            end for
+        favUrls = {}
+        for each key in m.favs
+            bar = Instr(1, key, "|")
+            if bar > 0 then favUrls[Mid(key, bar + 1)] = true
         end for
+        if favUrls.Count() > 0
+            for each list in ActiveLists()
+                for each item in list
+                    if favUrls.DoesExist(item.url)
+                        if IsFav(item) and item.kind <> "Episode" then AddToCategory(temp, KindLabel(item.kind), item)
+                    end if
+                end for
+            end for
+        end if
         for each name in ["TV en vivo", "Películas", "Series"]
             if temp.byCategory.DoesExist(name) then AddCategoryList(view, name, temp.byCategory[name])
         end for
@@ -299,21 +352,54 @@ end function
 ' Inicio: como la portada de Titan TV, en filas (aquí categorías) que cambian cada día.
 function BuildHomeView() as Object
     view = NewView("Inicio", "Seguir viendo, estrenos y lo recomendado para hoy   ·   OK reproducir   ·   * favorito", "")
+    ' Solo se buscan las direcciones que hacen falta (historial, a medias y favoritos): recorrer
+    ' miles de elementos armando claves era lo más lento de Inicio.
+    history = SS_LoadHistory()
+    resumeOrder = SS_ResumeOrder()
+    wanted = {}
+    for each h in history
+        wanted[TextOf(h.url)] = true
+    end for
+    for each key in resumeOrder
+        bar = Instr(1, key, "|")
+        if bar > 0 then wanted[Mid(key, bar + 1)] = true
+    end for
+    for each key in m.favs
+        bar = Instr(1, key, "|")
+        if bar > 0 then wanted[Mid(key, bar + 1)] = true
+    end for
     index = {}
     movies = []
     series = []
     live = []
-    for each list in ActiveLists()
-        for each item in list
-            index[SS_FavoriteKey(item)] = item
-            if item.kind = "Movie"
-                movies.Push(item)
-            else if item.kind = "Series"
-                series.Push(item)
-            else if item.kind = "Live"
-                live.Push(item)
-            end if
-        end for
+    for each id in m.data
+        if m.enabled.DoesExist(id)
+            for each kind in m.data[id]
+                list = m.data[id][kind]
+                if kind = "Live"
+                    live.Append(list)
+                else if kind = "Movie"
+                    movies.Append(list)
+                else if kind = "Series"
+                    series.Append(list)
+                else
+                    for each item in list
+                        if item.kind = "Movie"
+                            movies.Push(item)
+                        else if item.kind = "Series"
+                            series.Push(item)
+                        else if item.kind = "Live"
+                            live.Push(item)
+                        end if
+                    end for
+                end if
+                if wanted.Count() > 0
+                    for each item in list
+                        if wanted.DoesExist(item.url) then index[item.sourceId + "|" + item.url] = item
+                    end for
+                end if
+            end for
+        end if
     end for
 
     ' Seguir viendo: películas y capítulos a medias, el más reciente primero.
@@ -344,7 +430,7 @@ function BuildHomeView() as Object
 
     favs = []
     for each key in index
-        if IsFav(index[key]) and index[key].kind <> "Episode" then favs.Push(index[key])
+        if m.favs.DoesExist(key) and index[key].kind <> "Episode" then favs.Push(index[key])
     end for
     if favs.Count() > 0 then AddCategoryList(view, "Mis favoritos", favs)
 
