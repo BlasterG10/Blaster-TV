@@ -44,6 +44,7 @@ sub onPlayRequest()
     if m.index < 0 or m.index >= m.items.Count() then m.index = 0
     m.epgText = {}
     if req.epgText <> invalid then m.epgText = req.epgText
+    m.accounts = req.accounts
     BuildGuide()
     m.top.visible = true
     m.top.setFocus(true)
@@ -111,6 +112,8 @@ function VS_Attempts(item as Object) as Object
             variants = [
                 { url: base + ".ts", format: "ts", tag: "ts" }
                 { url: url, format: "hls", tag: "hls" }
+                { url: url, format: "hls", tag: "hlsroku", rokuAgent: true }
+                { url: base + ".ts", format: "ts", tag: "tsroku", rokuAgent: true }
                 { url: base, format: "ts", tag: "raw" }
             ]
             preferred = SS_Section().Read("variant_" + item.sourceId)
@@ -203,11 +206,10 @@ sub onVideoState()
         item = m.items[m.index]
         if NextAttempt() then return
         m.stallTimer.control = "stop"
-        detail = m.video.errorMsg
-        code = m.video.errorCode
-        if code <> invalid then detail = detail + " (código " + Str(code).Trim() + ")"
         print "[TitanTV] error de vídeo: "; m.video.errorStr
-        m.errorLabel.text = "No se pudo reproducir «" + item.name + "». Se probaron " + Str(m.attempts.Count()).Trim() + " formas." + Chr(10) + detail
+        m.errorTech = VS_ErrorDetail()
+        m.errorLabel.text = "No se pudo reproducir «" + item.name + "». Se probaron " + Str(m.attempts.Count()).Trim() + " formas." + Chr(10) + "Revisando la cuenta..." + Chr(10) + Chr(10) + m.errorTech
+        CheckAccount(item)
         m.errorLabel.visible = true
         ShowOverlay(true)
     else if state = "buffering"
@@ -262,6 +264,82 @@ sub onVideoPosition()
         if item.kind <> "Live" then m.barEpg.text = VS_FormatPosition(m.video.position, m.video.duration)
     end if
 end sub
+
+' Texto técnico del error (código HTTP incluido) para poder saber qué pasó.
+function VS_ErrorDetail() as String
+    parts = []
+    code = m.video.errorCode
+    if code <> invalid then parts.Push("Código " + Str(code).Trim())
+    info = m.video.errorInfo
+    if info <> invalid
+        if info.category <> invalid then parts.Push("tipo: " + VS_Text(info.category))
+        if info.errcode <> invalid then parts.Push("error: " + VS_Text(info.errcode))
+        if info.dbgmsg <> invalid and Len(VS_Text(info.dbgmsg)) > 0 then parts.Push(VS_Text(info.dbgmsg))
+    end if
+    if parts.Count() = 0 then return m.video.errorMsg
+    return parts.Join("   ·   ")
+end function
+
+function VS_Text(v as Dynamic) as String
+    if v = invalid then return ""
+    if GetInterface(v, "ifString") <> invalid then return v
+    if GetInterface(v, "ifInt") <> invalid then return Str(v).Trim()
+    return ""
+end function
+
+' Tras fallar todas las formas, se consulta la cuenta Xtream para explicar el motivo con palabras.
+sub CheckAccount(item as Object)
+    acc = invalid
+    if m.accounts <> invalid and item.sourceId <> invalid then acc = m.accounts[item.sourceId]
+    if acc = invalid
+        ShowAccountHint(invalid)
+        return
+    end if
+    task = CreateObject("roSGNode", "LoaderTask")
+    task.request = { mode: "login", server: acc.server, username: acc.username, password: acc.password }
+    task.observeField("result", "onAccountResult")
+    m.accountTask = task
+    task.control = "RUN"
+end sub
+
+sub onAccountResult()
+    result = m.accountTask.result
+    m.accountTask = invalid
+    info = invalid
+    if result <> invalid then info = result.extra
+    ShowAccountHint(info)
+end sub
+
+sub ShowAccountHint(info as Dynamic)
+    item = m.items[m.index]
+    hint = ""
+    if info = invalid
+        hint = "El servidor rechazó el vídeo."
+    else if not info.ok
+        hint = "La cuenta no respondió bien: " + VS_Text(info.message)
+    else
+        status = LCase(VS_Text(info.status))
+        if Len(status) > 0 and status <> "active"
+            hint = "La cuenta no está activa (estado: " + VS_Text(info.status) + ")."
+        else if info.maxCons > 0 and info.activeCons >= info.maxCons
+            hint = "La cuenta ya está en uso en otro equipo (" + Str(info.activeCons).Trim() + " de " + Str(info.maxCons).Trim() + " conexiones). Cierra la app en el otro equipo (Fire TV, teléfono) y vuelve a intentarlo."
+        else if item.kind = "Live" and info.formats.Count() > 0 and not VS_Has(info.formats, "m3u8")
+            hint = "Tu proveedor solo permite " + info.formats.Join(", ") + " y Roku necesita m3u8 (HLS) para TV en vivo. Pide a tu proveedor que active la salida m3u8 en tu cuenta."
+        else
+            conns = ""
+            if info.maxCons > 0 then conns = "Conexiones: " + Str(info.activeCons).Trim() + " de " + Str(info.maxCons).Trim() + ". "
+            hint = "La cuenta está activa. " + conns + "Formatos permitidos: " + info.formats.Join(", ") + "."
+        end if
+    end if
+    m.errorLabel.text = "No se pudo reproducir «" + item.name + "»." + Chr(10) + hint + Chr(10) + Chr(10) + m.errorTech
+end sub
+
+function VS_Has(list as Object, value as String) as Boolean
+    for each v in list
+        if v = value then return true
+    end for
+    return false
+end function
 
 function VS_Duration() as Integer
     d = m.video.duration

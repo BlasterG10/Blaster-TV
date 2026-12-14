@@ -117,6 +117,19 @@ function XC_Login(server as String, user as String, pass as String) as Object
             authOk = (XC_ToInt(auth) = 1)
         end if
     end if
+    ' Datos de la cuenta para explicar errores de reproducción (conexiones en uso, formatos).
+    info = data.user_info
+    result.status = XC_Str(info.status)
+    result.activeCons = XC_ToInt(info.active_cons)
+    result.maxCons = XC_ToInt(info.max_connections)
+    result.expDate = XC_ToInt(info.exp_date)
+    formats = []
+    if type(info.allowed_output_formats) = "roArray"
+        for each f in info.allowed_output_formats
+            formats.Push(LCase(XC_Str(f)))
+        end for
+    end if
+    result.formats = formats
     if authOk
         result.ok = true
     else

@@ -823,7 +823,11 @@ sub PlayFrom(items as Object, index as Integer)
     end for
     if queue.Count() = 0 then return
     m.playerQueue = queue
-    m.player.playRequest = { items: queue, index: target, epgText: epgText }
+    accounts = {}
+    for each src in m.sources
+        if src.sourceType = "Xtream" then accounts[src.id] = { server: src.address, username: src.username, password: src.password }
+    end for
+    m.player.playRequest = { items: queue, index: target, epgText: epgText, accounts: accounts }
 end sub
 
 sub onPlayerNowPlaying()
