@@ -47,6 +47,7 @@ sub LT_LoadSource(req as Object, out as Object)
     out.kind = kind
 
     cached = CS_Load(source.id, kind)
+    if cached <> invalid and (kind = "Movie" or kind = "Series") then cached.items = XC_KeepNewest(cached.items)
     if not req.force and CS_IsFresh(cached)
         out.items = cached.items
         out.epgUrl = XC_Str(cached.epgUrl)

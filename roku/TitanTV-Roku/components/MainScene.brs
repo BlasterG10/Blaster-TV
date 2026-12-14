@@ -467,7 +467,6 @@ sub ShowSection(id as String)
     m.section = id
     m.seriesContext = invalid
     if id = "movie" or id = "series" then EnsureXtreamKind(KindForSection(id))
-    if id = "home" then EnsureXtreamKind("Movie")
     m.view = BuildView(id)
     ApplyView(false)
     for i = 0 to m.navItems.Count() - 1

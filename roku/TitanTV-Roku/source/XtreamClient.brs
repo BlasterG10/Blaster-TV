@@ -160,7 +160,8 @@ function XC_GetVodStreams(server as String, user as String, pass as String, sour
             result.Push(item)
         end if
     end for
-    return result
+    data = invalid
+    return XC_KeepNewest(result)
 end function
 
 ' Las series se listan sin episodios (igual que en la versión de escritorio); los episodios se
@@ -179,7 +180,8 @@ function XC_GetSeries(server as String, user as String, pass as String, sourceId
             result.Push(item)
         end if
     end for
-    return result
+    data = invalid
+    return XC_KeepNewest(result)
 end function
 
 function XC_GetSeriesEpisodes(server as String, user as String, pass as String, seriesId as String, sourceId as String, sourceName as String) as Object
@@ -208,4 +210,21 @@ function XC_GetSeriesEpisodes(server as String, user as String, pass as String, 
         end for
     end for
     return result
+end function
+
+' Un Roku tiene poca memoria: con catálogos enormes (decenas de miles de películas) la app se
+' quedaba colgada al pasarlos a la pantalla. Se guardan solo los más recientes.
+function XC_MaxVodItems() as Integer
+    return 8000
+end function
+
+function XC_KeepNewest(items as Object) as Object
+    limit = XC_MaxVodItems()
+    if items.Count() <= limit then return items
+    items.SortBy("added", "r")
+    kept = []
+    for i = 0 to limit - 1
+        kept.Push(items[i])
+    end for
+    return kept
 end function
