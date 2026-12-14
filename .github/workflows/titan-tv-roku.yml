@@ -1,0 +1,47 @@
+name: Publicar Titan TV para Roku
+
+on:
+  push:
+    branches:
+      - "codex/titan-tv-v2.0.3"
+    paths:
+      - "roku/TitanTV-Roku/**"
+      - ".github/workflows/titan-tv-roku.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  roku:
+    name: Canal Roku (.zip)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Comprobar el código BrightScript
+        working-directory: roku/TitanTV-Roku
+        run: npx --yes brighterscript@0 --rootDir . --createPackage false --stagingDir /tmp/bsc-out
+      - name: Empaquetar (manifest en la raíz del zip)
+        working-directory: roku/TitanTV-Roku
+        run: zip -r "$GITHUB_WORKSPACE/TitanTV-Roku.zip" manifest source components images
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TitanTV-Roku
+          path: TitanTV-Roku.zip
+      # Siempre la misma etiqueta: el enlace de descarga no cambia nunca.
+      - name: Mover la etiqueta titan-tv-roku a este commit
+        run: |
+          git tag -f titan-tv-roku
+          git push -f origin titan-tv-roku
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Titan TV para Roku
+          tag_name: titan-tv-roku
+          make_latest: false
+          body: |
+            Canal de Titan TV para Roku. Instálalo desde http://IP_DE_TU_ROKU (usuario rokudev) → Upload → Install.
+            Enlace fijo: https://github.com/BlasterG10/Blaster-TV/releases/download/titan-tv-roku/TitanTV-Roku.zip
+          files: TitanTV-Roku.zip

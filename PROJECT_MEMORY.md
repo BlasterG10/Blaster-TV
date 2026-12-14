@@ -186,3 +186,11 @@
 - Causas: en nativo, cambiar de enlace VOD (`attempt++`) o reintentos llamaban `prepare(0L)`; la posición sólo se guardaba en JS al cerrar (`__titanNativeClosed`). En web, `onReady` no saltaba si la duración era desconocida.
 - Nativo: `vodResume` (posición objetivo; `prepare(0)` en VOD usa `vodResume`), `saveResume` cada 5 s y en `report()`/`next()` a prefs `titan_player` `pos:<url>`; `load()` usa max(posición de la app, guardada). Terminada (último minuto o 5 %) borra la posición.
 - Web: `applyResume` reintenta en durationchange/canplay/playing (8 s); umbral 5 s; al cerrar cerca del final guarda 0; JS de cierre nativo guarda 0 si terminó.
+
+## 34. Titan TV para Roku 1.0.1 – 2026-12-14
+- Petición: versión de Titan TV (la más reciente, 2.0.28) para Roku, con su propio enlace de descarga que diga «Roku».
+- Ubicación: `roku/TitanTV-Roku/` en la rama `codex/titan-tv-v2.0.3`. Base: el canal BrightScript de MagisTV (`magistv-roku`), porque la app Tauri/React de Titan no corre en Roku.
+- Estilo Titan (AMOLED negro, `#0A0A0A` barra lateral, foco `#004A77`, acento `#A8C7FA`), icono y splash generados desde `desktop/TitanTV/public/titan.svg`.
+- Nuevo respecto a MagisTV Roku: sección **Inicio** (Seguir viendo con barra de progreso, Vistos recientemente, Mis favoritos, Estrenos/Series nuevas por `added`/`last_modified` de Xtream, Recomendado/Series/Canales para hoy con selección diaria); **seguir donde se dejó** (`SS_SaveResumePoint` cada 15 s y al cambiar/cerrar, `content.PlayStart`, tecla Repetir = desde el inicio); registro `TitanTV` con migración de fuentes/favoritos desde `MagisTV`; historial 20 y seguir viendo 25 (el registro de Roku tiene 16 KB).
+- Publicación: `.github/workflows/titan-tv-roku.yml` (al subir cambios en `roku/TitanTV-Roku/**`): comprueba con `brighterscript`, empaqueta con el manifest en la raíz y publica en la etiqueta fija `titan-tv-roku` (no «latest»). Enlace fijo: https://github.com/BlasterG10/Blaster-TV/releases/download/titan-tv-roku/TitanTV-Roku.zip
+- Verificación: `npx bsc` sin errores (detectó `pos`, palabra reservada, y una variable con el nombre de una función). No probado en un Roku real; si falla, pedir `telnet IP 8085`.

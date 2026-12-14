@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Titan TV para Roku: pantalla principal (resolución de diseño 1280x720).
+     Estilo de Titan TV (TeleDrive, tema AMOLED): fondo negro, barra lateral con "píldoras",
+     acento azul suave (#A8C7FA / #004A77). Columnas: menú | categorías | contenido. -->
+<component name="MainScene" extends="Scene">
+  <interface>
+    <field id="deepLinkUrl" type="string" onChange="onDeepLink"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/MainScene.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/SourceStore.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/CacheStore.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/XtreamClient.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/EpgService.brs"/>
+  <children>
+    <Rectangle id="bg" width="1280" height="720" color="0x000000FF"/>
+
+    <!-- Barra lateral -->
+    <Rectangle id="rail" width="220" height="720" color="0x0A0A0AFF"/>
+    <Rectangle width="1" height="720" translation="[220,0]" color="0xFFFFFF10"/>
+    <Poster id="brand" uri="pkg:/images/brand.png" width="44" height="44" translation="[22,24]"/>
+    <Label text="Titan TV" translation="[76,26]" font="font:MediumBoldSystemFont" color="0xE3E3E3FF"/>
+    <Label text="para Roku" translation="[77,54]" font="font:SmallestSystemFont" color="0x8E918FFF"/>
+    <LabelList id="navList" translation="[12,104]" itemSize="[196,46]" itemSpacing="[0,4]" numRows="8"
+               color="0xC4C7C5FF" focusedColor="0xC2E7FFFF" focusBitmapBlendColor="0x004A77FF"
+               font="font:SmallSystemFont" focusedFont="font:SmallBoldSystemFont"
+               vertFocusAnimationStyle="floatingFocus"/>
+    <Label id="versionLabel" width="196" translation="[24,686]" font="font:SmallestSystemFont" color="0x5F6368FF"/>
+
+    <!-- Encabezado -->
+    <Label id="sectionTitle" width="1000" translation="[246,24]" font="font:LargeBoldSystemFont" color="0xE3E3E3FF"/>
+    <Label id="sectionSubtitle" width="1000" translation="[248,72]" font="font:SmallestSystemFont" color="0x8E918FFF"/>
+
+    <!-- Categorías -->
+    <Rectangle width="300" height="560" translation="[240,104]" color="0x111214FF"/>
+    <LabelList id="categoryList" translation="[246,110]" itemSize="[288,42]" numRows="13"
+               color="0xC4C7C5FF" focusedColor="0xC2E7FFFF" focusBitmapBlendColor="0x004A77FF"
+               font="font:SmallestSystemFont" focusedFont="font:SmallestBoldSystemFont"
+               vertFocusAnimationStyle="floatingFocus"/>
+
+    <!-- Contenido -->
+    <MarkupList id="itemList" translation="[560,110]" itemComponentName="MediaListItem"
+                itemSize="[680,72]" itemSpacing="[0,6]" numRows="7" drawFocusFeedback="false"
+                vertFocusAnimationStyle="floatingFocus"/>
+    <Label id="emptyHint" width="640" height="200" translation="[576,140]" wrap="true"
+           font="font:SmallSystemFont" color="0x8E918FFF" visible="false"/>
+
+    <!-- Barra de estado -->
+    <Label id="statusLabel" width="1000" translation="[246,678]" font="font:SmallestSystemFont" color="0x8E918FFF"/>
+
+    <!-- Reproductor (encima de todo) -->
+    <VideoScreen id="player" visible="false"/>
+
+    <Timer id="categoryTimer" duration="0.25" repeat="false"/>
+    <Timer id="epgTimer" duration="0.8" repeat="false"/>
+    <Timer id="rebuildTimer" duration="0.5" repeat="false"/>
+    <Timer id="deleteTimer" duration="4" repeat="false"/>
+  </children>
+</component>
