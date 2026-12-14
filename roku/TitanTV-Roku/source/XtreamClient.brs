@@ -26,15 +26,48 @@ function XC_ApiUrl(server as String, user as String, pass as String, action as S
 end function
 
 function XC_Get(url as String) as String
+    return XC_GetTimed(url, 60000)
+end function
+
+' Petición con tiempo máximo: sin esto, un servidor que no contesta dejaba la tarea esperando para
+' siempre y ocupaba un hueco de carga (no abrían series, películas ni la guía).
+function XC_GetTimed(url as String, timeoutMs as Integer) as String
     xfer = CreateObject("roUrlTransfer")
+    port = CreateObject("roMessagePort")
+    xfer.SetMessagePort(port)
     xfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
     xfer.InitClientCertificates()
     xfer.SetUrl(url)
     xfer.AddHeader("User-Agent", "TitanTV-Roku/1.0")
     xfer.EnableEncodings(true)
-    body = xfer.GetToString()
-    if body = invalid then return ""
-    return body
+    if not xfer.AsyncGetToString() then return ""
+    msg = wait(timeoutMs, port)
+    if type(msg) = "roUrlEvent"
+        if msg.GetResponseCode() = 200
+            body = msg.GetString()
+            if body <> invalid then return body
+        end if
+        return ""
+    end if
+    xfer.AsyncCancel()
+    return ""
+end function
+
+' Descarga a un archivo con tiempo máximo. Devuelve el código HTTP (0 si no hubo respuesta).
+function XC_GetFileTimed(url as String, path as String, timeoutMs as Integer) as Integer
+    xfer = CreateObject("roUrlTransfer")
+    port = CreateObject("roMessagePort")
+    xfer.SetMessagePort(port)
+    xfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
+    xfer.InitClientCertificates()
+    xfer.SetUrl(url)
+    xfer.AddHeader("User-Agent", "TitanTV-Roku/1.0")
+    xfer.EnableEncodings(true)
+    if not xfer.AsyncGetToFile(path) then return 0
+    msg = wait(timeoutMs, port)
+    if type(msg) = "roUrlEvent" then return msg.GetResponseCode()
+    xfer.AsyncCancel()
+    return 0
 end function
 
 function XC_Str(v as Dynamic) as String
@@ -63,7 +96,7 @@ end function
 ' Valida las credenciales contra player_api.php (sin acción: devuelve user_info/server_info).
 function XC_Login(server as String, user as String, pass as String) as Object
     result = { ok: false, message: "" }
-    body = XC_Get(XC_ApiUrl(server, user, pass, "", ""))
+    body = XC_GetTimed(XC_ApiUrl(server, user, pass, "", ""), 20000)
     if Len(body) = 0
         result.message = "No se pudo conectar con el servidor."
         return result
@@ -110,21 +143,12 @@ function XC_CategoryName(map as Object, id as Dynamic) as String
     return "General"
 end function
 
+' Elemento con solo los campos necesarios: con miles de canales, cada campo de más hace más
+' lento pasar el catálogo de la tarea a la pantalla (el Roku copia todo).
 function XC_NewItem(name as String, url as String, category as String, logo as String, epgId as String, kind as String, sourceId as String, sourceName as String) as Object
-    return {
-        name: name
-        url: url
-        category: category
-        logo: logo
-        epgId: epgId
-        source: sourceName
-        sourceId: sourceId
-        kind: kind
-        seriesKey: ""
-        season: 0
-        episode: 0
-        isFavorite: false
-    }
+    item = { name: name, url: url, category: category, logo: logo, sourceId: sourceId, kind: kind }
+    if Len(epgId) > 0 then item.epgId = epgId
+    return item
 end function
 
 function XC_GetLiveStreams(server as String, user as String, pass as String, sourceId as String, sourceName as String) as Object
@@ -185,7 +209,7 @@ function XC_GetSeries(server as String, user as String, pass as String, sourceId
 end function
 
 function XC_GetSeriesEpisodes(server as String, user as String, pass as String, seriesId as String, sourceId as String, sourceName as String) as Object
-    data = ParseJson(XC_Get(XC_ApiUrl(server, user, pass, "get_series_info", "series_id=" + XC_Encode(seriesId))))
+    data = ParseJson(XC_GetTimed(XC_ApiUrl(server, user, pass, "get_series_info", "series_id=" + XC_Encode(seriesId)), 25000))
     result = []
     if data = invalid or data.episodes = invalid then return result
     base = XC_BaseUrl(server) + "/series/" + XC_Encode(user) + "/" + XC_Encode(pass) + "/"

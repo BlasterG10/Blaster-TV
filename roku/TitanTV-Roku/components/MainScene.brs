@@ -49,6 +49,8 @@ sub init()
     m.tasks = {}            ' referencias vivas a los LoaderTask en marcha
     m.queue = []
     m.running = 0
+    m.epgQueue = []
+    m.epgRunning = 0
     m.taskSeq = 0
     m.epgShort = {}         ' url -> { programs, fetchedAt }   (Xtream get_short_epg)
     m.epgPending = {}       ' url -> true mientras se pide
@@ -70,6 +72,8 @@ sub init()
     m.queueToList = []
     m.viewDirty = false
     m.pendingDeepLink = ""
+    m.viewCache = {}        ' sección -> vista ya agrupada (TV en vivo, Películas, Series)
+    m.changedKinds = {}
 
     m.categoryTimer = m.top.findNode("categoryTimer")
     m.epgTimer = m.top.findNode("epgTimer")
@@ -483,12 +487,37 @@ sub ShowSection(id as String)
     m.section = id
     m.seriesContext = invalid
     if id = "movie" or id = "series" then EnsureXtreamKind(KindForSection(id))
-    m.view = BuildView(id)
+    m.view = CachedView(id)
     ApplyView(false)
     for i = 0 to m.navItems.Count() - 1
         if m.navItems[i].id = id then m.navList.jumpToItem = i
     end for
 end sub
+
+' Agrupar miles de canales por categoría es lo más pesado: se hace una vez y se guarda hasta
+' que cambian los datos de esa sección.
+function CachedView(id as String) as Object
+    if id = "live" or id = "movie" or id = "series"
+        if m.viewCache.DoesExist(id) then return m.viewCache[id]
+        view = BuildView(id)
+        if not IsLoadingAnything() or view.categories.Count() > 0 then m.viewCache[id] = view
+        return view
+    end if
+    return BuildView(id)
+end function
+
+sub InvalidateViews(kind as String)
+    if kind = "Live" or kind = "M3U" or kind = "" then m.viewCache.Delete("live")
+    if kind = "Movie" or kind = "M3U" or kind = "" then m.viewCache.Delete("movie")
+    if kind = "Series" or kind = "M3U" or kind = "" then m.viewCache.Delete("series")
+end sub
+
+function SectionUsesKind(section as String, kind as String) as Boolean
+    if section = "live" then return (kind = "Live" or kind = "M3U" or kind = "")
+    if section = "movie" then return (kind = "Movie" or kind = "M3U" or kind = "")
+    if section = "series" then return (kind = "Series" or kind = "M3U" or kind = "")
+    return true
+end function
 
 sub ApplyView(keepPosition as Boolean)
     view = m.view
@@ -643,7 +672,16 @@ sub RefreshVisibleDescriptions()
     now = EPG_Now()
     count = content.getChildCount()
     if count > m.currentItems.Count() then count = m.currentItems.Count()
-    for i = 0 to count - 1
+    if count = 0 then return
+    ' Solo las filas que se ven (y unas cuantas alrededor): con listas largas, recalcular todas
+    ' en cada guía o favorito trababa el Roku.
+    center = m.itemList.itemFocused
+    if center < 0 then center = 0
+    first = center - 12
+    if first < 0 then first = 0
+    last = center + 14
+    if last > count - 1 then last = count - 1
+    for i = first to last
         child = content.getChild(i)
         item = m.currentItems[i]
         child.description = DescribeItem(item, now)
@@ -912,15 +950,18 @@ end sub
 ' ======================================================================
 
 sub PlayFrom(items as Object, index as Integer)
-    maxQueue = 1500
+    ' La guía del reproductor lleva hasta 200 elementos alrededor del elegido (antes toda la
+    ' categoría): pasar listas enormes al reproductor lo hacía tardar al abrir y al volver.
     queue = []
     m.queueToList = []
     target = 0
     now = EPG_Now()
     epgText = {}
-    last = items.Count() - 1
-    if last > maxQueue - 1 then last = maxQueue - 1
-    for i = 0 to last
+    first = index - 100
+    if first < 0 then first = 0
+    last = first + 199
+    if last > items.Count() - 1 then last = items.Count() - 1
+    for i = first to last
         it = items[i]
         if it.kind <> "Series" and it.kind <> "Source"
             if i = index then target = queue.Count()
@@ -1090,29 +1131,52 @@ end sub
 ' ======================================================================
 
 sub StartTask(request as Object)
-    m.queue.Push(request)
+    if request.mode = "epgBatch"
+        ' La guía va en su propia fila (una a la vez) para no ocupar los huecos de carga.
+        m.epgQueue.Push(request)
+    else
+        m.queue.Push(request)
+    end if
     PumpQueue()
 end sub
 
 sub PumpQueue()
-    while m.running < 3 and m.queue.Count() > 0
-        request = m.queue.Shift()
-        m.taskSeq = m.taskSeq + 1
-        task = CreateObject("roSGNode", "LoaderTask")
-        task.id = "task" + Str(m.taskSeq).Trim()
-        task.request = request
-        task.observeField("result", "onTaskResult")
-        m.tasks[task.id] = task
-        m.running = m.running + 1
-        task.control = "RUN"
+    while m.epgRunning < 1 and m.epgQueue.Count() > 0
+        ' Solo la petición más reciente importa (la de los canales que se ven ahora).
+        while m.epgQueue.Count() > 3
+            old = m.epgQueue.Shift()
+            for each ch in old.channels
+                m.epgPending.Delete(ch.url)
+            end for
+        end while
+        LaunchTask(m.epgQueue.Shift())
+        m.epgRunning = m.epgRunning + 1
     end while
+    while m.running < 3 and m.queue.Count() > 0
+        LaunchTask(m.queue.Shift())
+        m.running = m.running + 1
+    end while
+end sub
+
+sub LaunchTask(request as Object)
+    m.taskSeq = m.taskSeq + 1
+    task = CreateObject("roSGNode", "LoaderTask")
+    task.id = "task" + Str(m.taskSeq).Trim()
+    task.request = request
+    task.observeField("result", "onTaskResult")
+    m.tasks[task.id] = task
+    task.control = "RUN"
 end sub
 
 sub onTaskResult(event as Object)
     task = event.getRoSGNode()
     result = event.getData()
     m.tasks.Delete(task.id)
-    m.running = m.running - 1
+    if result <> invalid and result.mode = "epgBatch"
+        m.epgRunning = m.epgRunning - 1
+    else
+        m.running = m.running - 1
+    end if
     if result <> invalid
         if result.mode = "source"
             HandleSourceResult(result)
@@ -1168,6 +1232,8 @@ end sub
 sub HandleSourceResult(result as Object)
     m.loading.Delete(result.sourceId + "|" + result.kind)
     source = FindSource(result.sourceId)
+    InvalidateViews(result.kind)
+    m.changedKinds[result.kind] = true
     if source = invalid or not source.enabled
         ScheduleRebuild()
         return
@@ -1235,7 +1301,14 @@ sub onRebuildTimer()
     end if
     m.viewDirty = false
     if m.section = "" then return
-    m.view = BuildView(m.section)
+    changed = m.changedKinds
+    m.changedKinds = {}
+    relevant = (changed.Count() = 0)
+    for each kind in changed
+        if SectionUsesKind(m.section, kind) then relevant = true
+    end for
+    if not relevant then return
+    m.view = CachedView(m.section)
     ApplyView(true)
 end sub
 
@@ -1271,6 +1344,8 @@ sub ToggleSource(index as Integer)
         SetStatus("«" + source.name + "» activada.")
     else
         m.data.Delete(source.id)
+        InvalidateViews("")
+        m.changedKinds[""] = true
         SetStatus("«" + source.name + "» desactivada.")
     end if
     m.view = BuildSourcesView()
@@ -1290,6 +1365,8 @@ sub RequestDeleteSource(index as Integer)
         m.sources = kept
         SS_SaveSources(m.sources)
         m.data.Delete(source.id)
+        InvalidateViews("")
+        m.changedKinds[""] = true
         CS_DeleteSource(source.id)
         SetStatus("«" + source.name + "» eliminada.")
         m.view = BuildSourcesView()

@@ -42,7 +42,7 @@ end function
 ' Xtream: ahora y siguiente de un canal. Devuelve un roArray de { title, start, ends }.
 function EPG_XtreamShort(server as String, user as String, pass as String, streamId as String) as Object
     result = []
-    body = XC_Get(XC_ApiUrl(server, user, pass, "get_short_epg", "stream_id=" + XC_Encode(streamId) + "&limit=3"))
+    body = XC_GetTimed(XC_ApiUrl(server, user, pass, "get_short_epg", "stream_id=" + XC_Encode(streamId) + "&limit=3"), 6000)
     data = ParseJson(body)
     if data = invalid or data.epg_listings = invalid then return result
     for each p in data.epg_listings
@@ -61,12 +61,7 @@ end function
 function EPG_LoadXmltv(url as String, wantedIds as Object, windowHours as Integer) as Object
     result = { programs: {}, error: "" }
     path = "tmp:/titantv_epg.xml"
-    xfer = CreateObject("roUrlTransfer")
-    xfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
-    xfer.InitClientCertificates()
-    xfer.SetUrl(url)
-    xfer.EnableEncodings(true)
-    code = xfer.GetToFile(path)
+    code = XC_GetFileTimed(url, path, 90000)
     if code <> 200
         result.error = "No se pudo descargar la guía (código " + Str(code).Trim() + ")."
         return result

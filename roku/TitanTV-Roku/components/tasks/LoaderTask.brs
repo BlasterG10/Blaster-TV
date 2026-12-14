@@ -112,16 +112,11 @@ end sub
 ' agotaría la memoria de un Roku (mucho menor que la de un PC).
 function LT_DownloadM3u(url as String) as Object
     result = { text: "", error: "" }
-    path = "tmp:/titantv_source.m3u"
-    xfer = CreateObject("roUrlTransfer")
-    xfer.SetCertificatesFile("common:/certs/ca-bundle.crt")
-    xfer.InitClientCertificates()
-    xfer.SetUrl(url)
-    xfer.AddHeader("User-Agent", "TitanTV-Roku/1.0")
-    xfer.EnableEncodings(true)
-    code = xfer.GetToFile(path)
+    path = "tmp:/titantv_" + CreateObject("roDeviceInfo").GetRandomUUID() + ".m3u"
+    code = XC_GetFileTimed(url, path, 120000)
     if code <> 200
         result.error = "La lista respondió con código " + Str(code).Trim() + "."
+        if code = 0 then result.error = "La lista no respondió a tiempo."
         return result
     end if
 
