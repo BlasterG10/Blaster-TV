@@ -47,17 +47,20 @@ sub runRequest()
     m.top.result = out
 end sub
 
+' Descarga (o reutiliza) la lista y la deja en la copia guardada. No se devuelve la lista: la lee
+' CatalogTask en su propio hilo; a la pantalla solo llegan los totales (out.counts).
 sub LT_LoadSource(req as Object, out as Object)
     source = req.source
     kind = req.kind
     out.kind = kind
+    out.ok = false
+    out.counts = { Live: 0, Movie: 0, Series: 0 }
 
     cached = CS_Load(source.id, kind)
-    if cached <> invalid and (kind = "Movie" or kind = "Series") then cached.items = XC_KeepNewest(cached.items)
     if not req.force and CS_IsFresh(cached)
-        out.items = cached.items
-        out.epgUrl = XC_Str(cached.epgUrl)
+        LT_Count(cached.items, out)
         out.fromCache = true
+        out.ok = true
         return
     end if
 
@@ -84,17 +87,17 @@ sub LT_LoadSource(req as Object, out as Object)
     end if
 
     if items <> invalid
-        out.items = items
-        out.epgUrl = epgUrl
         CS_Save(source.id, kind, items, epgUrl)
+        LT_Count(items, out)
+        out.ok = true
         return
     end if
 
     ' Sin red o el servidor falló: se usa la copia guardada aunque esté vieja, como en Windows.
     if cached <> invalid
-        out.items = cached.items
-        out.epgUrl = XC_Str(cached.epgUrl)
+        LT_Count(cached.items, out)
         out.fromCache = true
+        out.ok = true
         out.warning = "Sin conexión con " + source.name + ": se muestra la copia guardada."
         out.error = ""
         return
@@ -106,6 +109,12 @@ sub LT_LoadSource(req as Object, out as Object)
         if kind = "Series" then label = "las series"
         out.error = "No se pudo cargar " + label + " de " + source.name + " (sin conexión o sin contenido)."
     end if
+end sub
+
+sub LT_Count(items as Object, out as Object)
+    for each item in items
+        if out.counts.DoesExist(item.kind) then out.counts[item.kind] = out.counts[item.kind] + 1
+    end for
 end sub
 
 ' Descarga a tmp: y comprueba el tamaño antes de cargarlo en memoria: una lista enorme

@@ -7,6 +7,7 @@
     <field id="deepLinkUrl" type="string" onChange="onDeepLink"/>
   </interface>
   <script type="text/brightscript" uri="pkg:/components/MainScene.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/Common.brs"/>
   <script type="text/brightscript" uri="pkg:/source/SourceStore.brs"/>
   <script type="text/brightscript" uri="pkg:/source/CacheStore.brs"/>
   <script type="text/brightscript" uri="pkg:/source/XtreamClient.brs"/>

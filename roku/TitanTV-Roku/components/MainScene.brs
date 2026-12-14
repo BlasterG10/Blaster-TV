@@ -44,7 +44,23 @@ sub init()
     m.sources = SS_LoadSources()
     m.resume = SS_LoadResume()
     m.favs = SS_LoadFavorites()
-    m.data = {}             ' sourceId -> { kinds: { "M3U"|"Live"|"Movie"|"Series": [items] }, epgUrl }
+    ' El catálogo completo vive en CatalogTask (otro hilo); aquí solo lo que se ve.
+    m.catalog = CreateObject("roSGNode", "CatalogTask")
+    m.catalog.observeField("response", "onCatalogResponse")
+    m.catalog.observeField("ready", "onCatalogReady")
+    m.catReady = false
+    m.catQueue = []
+    m.catalog.control = "RUN"
+    m.catToken = 0
+    m.viewToken = -1
+    m.categoryToken = -1
+    m.episodesToken = -1
+    m.findToken = -1
+    m.pendingLoads = 0
+    m.loadedKinds = {}      ' "sourceId|kind" -> true cuando el catálogo ya lo tiene
+    m.kindCounts = {}       ' "sourceId|kind" -> elementos
+    m.epgInfo = {}          ' sourceId -> { url, ids }   (XMLTV de listas M3U)
+    m.restore = invalid
     m.loading = {}          ' "sourceId|kind" -> true mientras se carga
     m.tasks = {}            ' referencias vivas a los LoaderTask en marcha
     m.queue = []
@@ -72,8 +88,6 @@ sub init()
     m.queueToList = []
     m.viewDirty = false
     m.pendingDeepLink = ""
-    m.viewCache = {}        ' sección -> vista ya agrupada (TV en vivo, Películas, Series)
-    m.changedKinds = {}
 
     m.categoryTimer = m.top.findNode("categoryTimer")
     m.epgTimer = m.top.findNode("epgTimer")
@@ -94,6 +108,7 @@ sub init()
     m.player.observeField("favoriteToggle", "onPlayerFavorite")
     m.player.observeField("nowPlaying", "onPlayerNowPlaying")
 
+    SendSourcesToCatalog()
     if m.sources.Count() = 0
         ShowSection("sources")
         SetStatus("Bienvenido. Añade una lista M3U o una cuenta Xtream para empezar.")
@@ -125,37 +140,6 @@ sub SetHeader(title as String, subtitle as String)
     m.sectionSubtitle.text = subtitle
 end sub
 
-function FormatCount(n as Integer) as String
-    s = Str(n).Trim()
-    if n < 1000 then return s
-    out = ""
-    while Len(s) > 3
-        out = "." + right(s, 3) + out
-        s = left(s, Len(s) - 3)
-    end while
-    return s + out
-end function
-
-function KindForSection(section as String) as String
-    if section = "movie" then return "Movie"
-    if section = "series" then return "Series"
-    return "Live"
-end function
-
-function KindLabel(kind as String) as String
-    if kind = "Movie" then return "Películas"
-    if kind = "Series" then return "Series"
-    if kind = "Episode" then return "Episodios"
-    return "TV en vivo"
-end function
-
-function SectionLabel(section as String) as String
-    for each n in m.navItems
-        if n.id = section then return n.label
-    end for
-    return ""
-end function
-
 function FindSource(id as String) as Dynamic
     for each s in m.sources
         if s.id = id then return s
@@ -168,282 +152,13 @@ function IsFav(item as Object) as Boolean
     return item.isFavorite
 end function
 
-function TextOf(v as Dynamic) as String
-    if v = invalid then return ""
-    if GetInterface(v, "ifString") <> invalid then return v
-    return ""
-end function
-
-function NumberOf(v as Dynamic) as Integer
-    if v = invalid then return 0
-    if GetInterface(v, "ifInt") <> invalid then return v
-    if GetInterface(v, "ifFloat") <> invalid or GetInterface(v, "ifDouble") <> invalid then return Int(v)
-    return 0
-end function
-
-' Listas de items de las fuentes activas (referencias, sin copiar).
-function ActiveLists() as Object
-    lists = []
-    for each source in m.sources
-        if source.enabled and m.data.DoesExist(source.id)
-            kinds = m.data[source.id].kinds
-            for each kind in kinds
-                lists.Push(kinds[kind])
-            end for
-        end if
-    end for
-    return lists
-end function
-
-sub ApplyFavorites(items as Object)
-    for each item in items
-        item.isFavorite = m.favs.DoesExist(SS_FavoriteKey(item))
-    end for
-end sub
-
 function IsLoadingAnything() as Boolean
-    return m.loading.Count() > 0 or m.running > 0 or m.queue.Count() > 0
+    return m.loading.Count() > 0 or m.running > 0 or m.queue.Count() > 0 or m.pendingLoads > 0
 end function
 
 ' ======================================================================
 '  Vistas (qué categorías y elementos se muestran en cada sección)
 ' ======================================================================
-
-function NewView(title as String, subtitle as String, emptyText as String) as Object
-    return { title: title, subtitle: subtitle, emptyText: emptyText, mode: "list", categories: [], byCategory: {} }
-end function
-
-sub AddToCategory(view as Object, name as String, item as Object)
-    if Len(name) = 0 then name = "General"
-    if not view.byCategory.DoesExist(name)
-        view.byCategory[name] = []
-        view.categories.Push(name)
-    end if
-    view.byCategory[name].Push(item)
-end sub
-
-function EmptyTextFor(section as String) as String
-    if m.sources.Count() = 0 then return "No hay fuentes todavía. Ve a «Fuentes» y añade una lista M3U o una cuenta Xtream."
-    if IsLoadingAnything() then return "Cargando tus fuentes..."
-    if section = "movie" then return "No hay películas en tus fuentes activas. Conecta una cuenta Xtream o añade una lista M3U con películas (archivos .mp4/.mkv o direcciones /movie/)."
-    if section = "home" then return "Aquí verás lo que dejaste a medias, tus favoritos, estrenos y lo recomendado para hoy. Empieza por «TV en vivo», «Películas» o «Series»."
-    if section = "series" then return "No hay series en tus fuentes activas. Conecta una cuenta Xtream o añade una lista M3U con episodios (títulos como S01E02)."
-    return "No hay canales en vivo en tus fuentes activas."
-end function
-
-function BuildView(section as String) as Object
-    if section = "sources" then return BuildSourcesView()
-
-    if section = "live" or section = "movie" or section = "series"
-        kind = KindForSection(section)
-        view = NewView(SectionLabel(section), "", "")
-        for each list in ActiveLists()
-            for each item in list
-                if item.kind = kind then AddToCategory(view, item.category, item)
-            end for
-        end for
-        view.categories.Sort("i")
-        total = 0
-        for each name in view.categories
-            total = total + view.byCategory[name].Count()
-        end for
-        view.subtitle = FormatCount(total) + " elementos en " + FormatCount(view.categories.Count()) + " categorías   ·   OK reproducir   ·   * favorito"
-        if total = 0 then view.emptyText = EmptyTextFor(section)
-        return view
-    end if
-
-    if section = "favorites"
-        view = NewView("Favoritos", "Tus canales, películas y series guardados   ·   * quitar", "Todavía no tienes favoritos. Pulsa * sobre cualquier canal, película o serie para guardarlo aquí.")
-        temp = NewView("", "", "")
-        for each list in ActiveLists()
-            for each item in list
-                if IsFav(item) and item.kind <> "Episode" then AddToCategory(temp, KindLabel(item.kind), item)
-            end for
-        end for
-        for each name in ["TV en vivo", "Películas", "Series"]
-            if temp.byCategory.DoesExist(name) then AddCategoryList(view, name, temp.byCategory[name])
-        end for
-        return view
-    end if
-
-    if section = "home" then return BuildHomeView()
-
-    if section = "recent"
-        view = NewView("Continuar viendo", "Lo último que abriste en este Roku", "Aún no has reproducido nada.")
-        history = SS_LoadHistory()
-        if history.Count() = 0 then return view
-        index = {}
-        for each list in ActiveLists()
-            for each item in list
-                index[SS_FavoriteKey(item)] = item
-            end for
-        end for
-        for each h in history
-            key = TextOf(h.sourceId) + "|" + TextOf(h.url)
-            if index.DoesExist(key)
-                AddToCategory(view, "Recientes", index[key])
-            else
-                AddToCategory(view, "Recientes", NormalizeItem(h))
-            end if
-        end for
-        return view
-    end if
-
-    if section = "search"
-        q = LCase(m.searchQuery)
-        view = NewView("Buscar: «" + m.searchQuery + "»", "OK en «Buscar» del menú para cambiar la búsqueda", "Sin resultados para «" + m.searchQuery + "».")
-        if Len(q) = 0 then return view
-        counts = { Live: 0, Movie: 0, Series: 0 }
-        temp = NewView("", "", "")
-        for each list in ActiveLists()
-            for each item in list
-                if counts.DoesExist(item.kind)
-                    if counts[item.kind] < 300 and Instr(1, LCase(item.name), q) > 0
-                        counts[item.kind] = counts[item.kind] + 1
-                        AddToCategory(temp, KindLabel(item.kind), item)
-                    end if
-                end if
-            end for
-        end for
-        for each name in ["TV en vivo", "Películas", "Series"]
-            if temp.byCategory.DoesExist(name) then AddCategoryList(view, name, temp.byCategory[name])
-        end for
-        return view
-    end if
-
-    return NewView("", "", "")
-end function
-
-' Inicio: como la portada de Titan TV, en filas (aquí categorías) que cambian cada día.
-function BuildHomeView() as Object
-    view = NewView("Inicio", "Seguir viendo, estrenos y lo recomendado para hoy   ·   OK reproducir   ·   * favorito", "")
-    index = {}
-    movies = []
-    series = []
-    live = []
-    for each list in ActiveLists()
-        for each item in list
-            index[SS_FavoriteKey(item)] = item
-            if item.kind = "Movie"
-                movies.Push(item)
-            else if item.kind = "Series"
-                series.Push(item)
-            else if item.kind = "Live"
-                live.Push(item)
-            end if
-        end for
-    end for
-
-    ' Seguir viendo: películas y capítulos a medias, el más reciente primero.
-    resumeItems = []
-    history = SS_LoadHistory()
-    byKey = {}
-    for each h in history
-        byKey[TextOf(h.sourceId) + "|" + TextOf(h.url)] = h
-    end for
-    for each key in SS_ResumeOrder()
-        if m.resume.DoesExist(key)
-            if index.DoesExist(key)
-                resumeItems.Push(index[key])
-            else if byKey.DoesExist(key)
-                resumeItems.Push(NormalizeItem(byKey[key]))
-            end if
-        end if
-    end for
-    if resumeItems.Count() > 0 then AddCategoryList(view, "Seguir viendo", resumeItems)
-
-    recent = []
-    for each h in history
-        key = TextOf(h.sourceId) + "|" + TextOf(h.url)
-        if index.DoesExist(key) then recent.Push(index[key]) else recent.Push(NormalizeItem(h))
-    end for
-    if recent.Count() > 0 then AddCategoryList(view, "Vistos recientemente", recent)
-
-    favs = []
-    for each key in index
-        if IsFav(index[key]) and index[key].kind <> "Episode" then favs.Push(index[key])
-    end for
-    if favs.Count() > 0 then AddCategoryList(view, "Mis favoritos", favs)
-
-    newest = NewestOf(movies, 60)
-    if newest.Count() > 0 then AddCategoryList(view, "Estrenos", newest)
-    newSeries = NewestOf(series, 60)
-    if newSeries.Count() > 0 then AddCategoryList(view, "Series nuevas", newSeries)
-    daily = DailyPick(movies, 40, 7)
-    if daily.Count() > 0 then AddCategoryList(view, "Recomendado para hoy", daily)
-    dailySeries = DailyPick(series, 30, 13)
-    if dailySeries.Count() > 0 then AddCategoryList(view, "Series para hoy", dailySeries)
-    dailyLive = DailyPick(live, 30, 29)
-    if dailyLive.Count() > 0 then AddCategoryList(view, "Canales para hoy", dailyLive)
-
-    if view.categories.Count() = 0 then view.emptyText = EmptyTextFor("home")
-    return view
-end function
-
-' Los más nuevos según la fecha que da Xtream (added / last_modified).
-function NewestOf(items as Object, limit as Integer) as Object
-    dated = []
-    for each item in items
-        if item.added <> invalid
-            if item.added > 0 then dated.Push(item)
-        end if
-    end for
-    if dated.Count() = 0 then return []
-    dated.SortBy("added", "r")
-    out = []
-    for each item in dated
-        if out.Count() >= limit then exit for
-        out.Push(item)
-    end for
-    return out
-end function
-
-' Selección que cambia cada día pero es la misma durante el día (como "Recomendado para hoy").
-function DailyPick(items as Object, limit as Integer, salt as Integer) as Object
-    count = items.Count()
-    if count = 0 then return []
-    dt = CreateObject("roDateTime")
-    day = Int(dt.AsSeconds() / 86400)
-    ' Números pequeños: los enteros de BrightScript son de 32 bits.
-    seed = (day * 7919 + salt * 104729) mod 1000003
-    out = []
-    used = {}
-    tries = 0
-    while out.Count() < limit and out.Count() < count and tries < limit * 4
-        seed = (seed * 1103 + 11) mod 1000003
-        i = seed mod count
-        k = Str(i).Trim()
-        if not used.DoesExist(k)
-            used[k] = true
-            out.Push(items[i])
-        end if
-        tries = tries + 1
-    end while
-    return out
-end function
-
-sub AddCategoryList(view as Object, name as String, items as Object)
-    view.categories.Push(name)
-    view.byCategory[name] = items
-end sub
-
-' Historial guardado de una fuente que ya no está cargada: se completa lo mínimo para mostrarlo.
-function NormalizeItem(h as Object) as Object
-    return {
-        name: TextOf(h.name)
-        url: TextOf(h.url)
-        category: TextOf(h.category)
-        logo: TextOf(h.logo)
-        epgId: ""
-        source: TextOf(h.source)
-        sourceId: TextOf(h.sourceId)
-        kind: TextOf(h.kind)
-        seriesKey: TextOf(h.seriesKey)
-        season: NumberOf(h.season)
-        episode: NumberOf(h.episode)
-        isFavorite: m.favs.DoesExist(TextOf(h.sourceId) + "|" + TextOf(h.url))
-    }
-end function
 
 function BuildSourcesView() as Object
     view = NewView("Fuentes", "OK sobre una fuente: activar o desactivar   ·   * dos veces: eliminar", "No hay fuentes. Elige «Añadir lista M3U» o «Añadir cuenta Xtream» a la izquierda.")
@@ -462,15 +177,15 @@ function SourceDisplayItem(s as Object) as Object
     state = "Desactivada"
     if s.enabled then state = "Activa"
     detail = ""
-    if m.data.DoesExist(s.id)
-        total = 0
-        for each kind in m.data[s.id].kinds
-            for each item in m.data[s.id].kinds[kind]
-                if item.kind <> "Episode" then total = total + 1
-            end for
-        end for
-        detail = "   ·   " + FormatCount(total) + " elementos"
-    end if
+    total = 0
+    found = false
+    for each key in m.kindCounts
+        if left(key, Len(s.id) + 1) = s.id + "|"
+            total = total + m.kindCounts[key]
+            found = true
+        end if
+    end for
+    if found then detail = "   ·   " + FormatCount(total) + " elementos"
     for each key in m.loading
         if left(key, Len(s.id)) = s.id then detail = "   ·   cargando..."
     end for
@@ -487,87 +202,159 @@ sub ShowSection(id as String)
     m.section = id
     m.seriesContext = invalid
     if id = "movie" or id = "series" then EnsureXtreamKind(KindForSection(id))
-    m.view = CachedView(id)
-    ApplyView(false)
+    RefreshView(false)
     for i = 0 to m.navItems.Count() - 1
         if m.navItems[i].id = id then m.navList.jumpToItem = i
     end for
 end sub
 
-' Agrupar miles de canales por categoría es lo más pesado: se hace una vez y se guarda hasta
-' que cambian los datos de esa sección.
-function CachedView(id as String) as Object
-    if id = "live" or id = "movie" or id = "series"
-        if m.viewCache.DoesExist(id) then return m.viewCache[id]
-        view = BuildView(id)
-        if not IsLoadingAnything() or view.categories.Count() > 0 then m.viewCache[id] = view
-        return view
-    end if
-    return BuildView(id)
-end function
+' ======================================================================
+'  Catálogo (CatalogTask): peticiones y respuestas
+' ======================================================================
 
-sub InvalidateViews(kind as String)
-    if kind = "Live" or kind = "M3U" or kind = "" then m.viewCache.Delete("live")
-    if kind = "Movie" or kind = "M3U" or kind = "" then m.viewCache.Delete("movie")
-    if kind = "Series" or kind = "M3U" or kind = "" then m.viewCache.Delete("series")
+' Hasta que el hilo del catálogo está escuchando, las peticiones esperan en una cola.
+sub SendCatalog(req as Object)
+    if m.catReady
+        m.catalog.request = req
+    else
+        m.catQueue.Push(req)
+    end if
 end sub
 
-function SectionUsesKind(section as String, kind as String) as Boolean
-    if section = "live" then return (kind = "Live" or kind = "M3U" or kind = "")
-    if section = "movie" then return (kind = "Movie" or kind = "M3U" or kind = "")
-    if section = "series" then return (kind = "Series" or kind = "M3U" or kind = "")
-    return true
+sub onCatalogReady()
+    if m.catReady or not m.catalog.ready then return
+    m.catReady = true
+    for each req in m.catQueue
+        m.catalog.request = req
+    end for
+    m.catQueue = []
+end sub
+
+function NextToken() as Integer
+    m.catToken = m.catToken + 1
+    return m.catToken
 end function
 
+sub SendSourcesToCatalog()
+    enabled = {}
+    for each s in m.sources
+        if s.enabled then enabled[s.id] = true
+    end for
+    SendCatalog({ cmd: "sources", enabled: enabled })
+end sub
+
+' Pide la vista de la sección actual. Fuentes se pinta aquí mismo; el resto lo prepara el catálogo.
+sub RefreshView(keepPosition as Boolean)
+    if m.section = "sources"
+        m.view = BuildSourcesView()
+        ApplyView(keepPosition)
+        return
+    end if
+    m.restore = invalid
+    category = invalid
+    if keepPosition and m.view <> invalid and m.view.mode = "list"
+        if m.renderedCategory >= 0 and m.renderedCategory < m.shownCategories.Count()
+            category = m.shownCategories[m.renderedCategory]
+            m.restore = { item: m.itemList.itemFocused }
+        end if
+    end if
+    if not keepPosition
+        SetHeader(SectionLabel(m.section), "")
+        m.categoryList.content = CreateObject("roSGNode", "ContentNode")
+        m.shownCategories = []
+        RenderItems([], 0)
+        m.emptyHint.text = "Cargando..."
+        m.emptyHint.visible = true
+    end if
+    m.viewToken = NextToken()
+    SendCatalog({ cmd: "view", token: m.viewToken, section: m.section, query: m.searchQuery, hasSources: (m.sources.Count() > 0), loading: IsLoadingAnything(), category: category })
+end sub
+
+sub onCatalogResponse(event as Object)
+    data = event.getData()
+    if data = invalid or data.cmd = invalid then return
+    if data.cmd = "view"
+        if data.token <> m.viewToken or data.section <> m.section or m.seriesContext <> invalid then return
+        m.view = data
+        ApplyView(m.restore <> invalid)
+        m.restore = invalid
+    else if data.cmd = "category"
+        if data.token <> m.categoryToken then return
+        if data.index <> m.renderedCategory then return
+        RenderItems(data.items, data.total)
+    else if data.cmd = "loaded"
+        HandleCatalogLoaded(data)
+    else if data.cmd = "episodes"
+        if data.token <> m.episodesToken then return
+        series = m.pendingSeries
+        m.pendingSeries = invalid
+        if series <> invalid then EnterSeries(series, data.items)
+    else if data.cmd = "find"
+        if data.token <> m.findToken then return
+        if data.item <> invalid and Len(m.pendingDeepLink) > 0
+            m.pendingDeepLink = ""
+            PlayFrom([data.item], 0)
+        end if
+    end if
+end sub
+
+' Pinta una vista: la del catálogo (categorías + la página de la categoría elegida), la de Fuentes
+' o la de una serie (local, con todos sus episodios).
 sub ApplyView(keepPosition as Boolean)
     view = m.view
-    previousName = ""
-    previousItem = 0
-    if keepPosition and m.renderedCategory >= 0 and m.renderedCategory < m.shownCategories.Count()
-        previousName = m.shownCategories[m.renderedCategory]
-        previousItem = m.itemList.itemFocused
-    end if
-
     SetHeader(view.title, view.subtitle)
     content = CreateObject("roSGNode", "ContentNode")
+    target = 0
     if view.mode = "sources"
         m.shownCategories = view.actions
         for each action in view.actions
             child = content.createChild("ContentNode")
             child.title = action
         end for
+        if keepPosition and m.renderedCategory > 0 and m.renderedCategory < view.actions.Count() then target = m.renderedCategory
     else
         m.shownCategories = view.categories
-        for each name in view.categories
+        for i = 0 to view.categories.Count() - 1
             child = content.createChild("ContentNode")
-            child.title = name + "  (" + FormatCount(view.byCategory[name].Count()) + ")"
+            n = 0
+            if view.counts <> invalid
+                n = view.counts[i]
+            else
+                n = view.byCategory[view.categories[i]].Count()
+            end if
+            child.title = view.categories[i] + "  (" + FormatCount(n) + ")"
         end for
+        if view.index <> invalid then target = view.index
     end if
-
-    target = 0
-    if Len(previousName) > 0
-        for i = 0 to m.shownCategories.Count() - 1
-            if m.shownCategories[i] = previousName then target = i
-        end for
+    previousItem = 0
+    if keepPosition
+        if m.restore <> invalid
+            previousItem = m.restore.item
+        else
+            previousItem = m.itemList.itemFocused
+        end if
     end if
     m.renderedCategory = target
     m.categoryList.content = content
     if target > 0 then m.categoryList.jumpToItem = target
 
     if view.mode = "sources"
-        RenderItems(view.sourceItems)
+        RenderItems(view.sourceItems, view.sourceItems.Count())
+    else if view.items <> invalid
+        RenderItems(view.items, view.total)
     else if view.categories.Count() > 0
-        RenderItems(view.byCategory[view.categories[target]])
+        list = view.byCategory[view.categories[target]]
+        RenderItems(list, list.Count())
     else
-        RenderItems([])
+        RenderItems([], 0)
     end if
     if keepPosition and previousItem > 0 and previousItem < m.itemList.content.getChildCount()
         m.itemList.jumpToItem = previousItem
     end if
 end sub
 
-sub RenderItems(items as Object)
-    maxShown = 1500
+sub RenderItems(items as Object, total as Integer)
+    maxShown = 800
     m.currentItems = items
     content = CreateObject("roSGNode", "ContentNode")
     now = EPG_Now()
@@ -590,7 +377,7 @@ sub RenderItems(items as Object)
     if count = 0
         if m.view <> invalid then m.emptyHint.text = m.view.emptyText
     end if
-    if count > maxShown then SetStatus("Se muestran los primeros " + FormatCount(maxShown) + " de " + FormatCount(count) + ". Usa «Buscar» para encontrar el resto.")
+    if total > count then SetStatus("Se muestran los primeros " + FormatCount(count) + " de " + FormatCount(total) + ". Usa «Buscar» para encontrar el resto.")
 end sub
 
 ' Porcentaje visto (texto "0"-"100") para la barrita de progreso de la fila.
@@ -720,7 +507,14 @@ sub RenderFocusedCategory()
     if idx = m.renderedCategory then return
     if idx < 0 or idx >= m.view.categories.Count() then return
     m.renderedCategory = idx
-    RenderItems(m.view.byCategory[m.view.categories[idx]])
+    if m.view.items <> invalid
+        ' Vista del catálogo: la página de esa categoría la prepara CatalogTask.
+        m.categoryToken = NextToken()
+        SendCatalog({ cmd: "category", token: m.categoryToken, index: idx })
+        return
+    end if
+    list = m.view.byCategory[m.view.categories[idx]]
+    RenderItems(list, list.Count())
 end sub
 
 sub onCategorySelected()
@@ -843,7 +637,7 @@ end sub
 ' ======================================================================
 
 ' Devuelve el estado nuevo. "item" puede ser una copia (la que manda el reproductor):
-' se actualiza también el original guardado en m.data.
+' se avisa también al catálogo.
 function ToggleFavorite(item as Object) as Boolean
     if item.kind = "Source" or item.kind = "Episode" then return IsFav(item)
     key = SS_FavoriteKey(item)
@@ -854,20 +648,18 @@ function ToggleFavorite(item as Object) as Boolean
         m.favs.Delete(key)
     end if
     SS_SaveFavorites(m.favs)
+    SendCatalog({ cmd: "fav", key: key, value: nowFav })
     item.isFavorite = nowFav
-    for each list in ActiveLists()
-        for each other in list
-            if other.url = item.url and other.sourceId = item.sourceId then other.isFavorite = nowFav
-        end for
+    for each other in m.currentItems
+        if other.url = item.url and other.sourceId = item.sourceId then other.isFavorite = nowFav
     end for
     if nowFav
         SetStatus("«" + item.name + "» añadido a favoritos.")
     else
         SetStatus("«" + item.name + "» quitado de favoritos.")
     end if
-    if m.section = "favorites" and not m.player.visible
-        m.view = BuildView("favorites")
-        ApplyView(true)
+    if (m.section = "favorites" or m.section = "home") and not m.player.visible and m.seriesContext = invalid
+        RefreshView(true)
     else
         RefreshVisibleDescriptions()
     end if
@@ -890,15 +682,9 @@ sub OpenSeries(series as Object)
         StartTask({ mode: "episodes", source: source, seriesId: series.seriesKey })
         return
     end if
-    episodes = []
-    if m.data.DoesExist(source.id)
-        for each kind in m.data[source.id].kinds
-            for each item in m.data[source.id].kinds[kind]
-                if item.kind = "Episode" and item.seriesKey = series.seriesKey then episodes.Push(item)
-            end for
-        end for
-    end if
-    EnterSeries(series, episodes)
+    m.pendingSeries = series
+    m.episodesToken = NextToken()
+    SendCatalog({ cmd: "episodes", token: m.episodesToken, sourceId: source.id, seriesKey: series.seriesKey })
 end sub
 
 sub EnterSeries(series as Object, episodes as Object)
@@ -922,6 +708,7 @@ sub EnterSeries(series as Object, episodes as Object)
         previousView: m.view
         previousCategory: m.renderedCategory
         previousItem: m.itemList.itemFocused
+        previousItems: m.currentItems
     }
     m.view = view
     ApplyView(false)
@@ -935,10 +722,10 @@ sub ExitSeries()
     m.view = ctx.previousView
     ApplyView(false)
     cat = ctx.previousCategory
-    if cat > 0 and cat < m.view.categories.Count()
+    if cat >= 0 and cat < m.shownCategories.Count()
         m.categoryList.jumpToItem = cat
         m.renderedCategory = cat
-        RenderItems(m.view.byCategory[m.view.categories[cat]])
+        RenderItems(ctx.previousItems, ctx.previousItems.Count())
     end if
     if ctx.previousItem > 0 and ctx.previousItem < m.currentItems.Count() then m.itemList.jumpToItem = ctx.previousItem
     m.itemList.setFocus(true)
@@ -1027,15 +814,8 @@ end sub
 
 sub TryDeepLink()
     if Len(m.pendingDeepLink) = 0 then return
-    for each list in ActiveLists()
-        for each item in list
-            if item.url = m.pendingDeepLink and item.kind <> "Series"
-                m.pendingDeepLink = ""
-                PlayFrom([item], 0)
-                return
-            end if
-        end for
-    end for
+    m.findToken = NextToken()
+    SendCatalog({ cmd: "find", token: m.findToken, url: m.pendingDeepLink })
 end sub
 
 ' ======================================================================
@@ -1079,25 +859,13 @@ end sub
 
 sub MaybeLoadXmltv()
     for each source in m.sources
-        if source.enabled and source.sourceType <> "Xtream" and m.data.DoesExist(source.id)
-            url = m.data[source.id].epgUrl
-            if Len(url) > 0 and not m.xmltvRequested.DoesExist(url) and m.xmltvRequested.Count() < 2
-                ids = {}
-                for each kind in m.data[source.id].kinds
-                    for each item in m.data[source.id].kinds[kind]
-                        epgId = TextOf(item.epgId)
-                        if item.kind = "Live" and Len(epgId) > 0 then ids[LCase(epgId)] = true
-                    end for
-                end for
-                idList = []
-                for each id in ids
-                    idList.Push(id)
-                end for
-                if idList.Count() > 0
-                    m.xmltvRequested[url] = true
-                    SetStatus("Descargando la guía de programación...")
-                    StartTask({ mode: "epgXmltv", url: url, ids: idList })
-                end if
+        if source.enabled and source.sourceType <> "Xtream" and m.epgInfo.DoesExist(source.id)
+            info = m.epgInfo[source.id]
+            url = info.url
+            if Len(url) > 0 and not m.xmltvRequested.DoesExist(url) and m.xmltvRequested.Count() < 2 and info.ids.Count() > 0
+                m.xmltvRequested[url] = true
+                SetStatus("Descargando la guía de programación...")
+                StartTask({ mode: "epgXmltv", url: url, ids: info.ids })
             end if
         end if
     end for
@@ -1198,11 +966,9 @@ sub LoadAllSources(force as Boolean)
         if source.enabled
             if source.sourceType = "Xtream"
                 LoadSourceKind(source, "Live", force)
-                if m.data.DoesExist(source.id)
-                    for each kind in ["Movie", "Series"]
-                        if m.data[source.id].kinds.DoesExist(kind) then LoadSourceKind(source, kind, force)
-                    end for
-                end if
+                for each kind in ["Movie", "Series"]
+                    if m.loadedKinds.DoesExist(source.id + "|" + kind) then LoadSourceKind(source, kind, force)
+                end for
             else
                 LoadSourceKind(source, "M3U", force)
             end if
@@ -1214,9 +980,7 @@ end sub
 sub EnsureXtreamKind(kind as String)
     for each source in m.sources
         if source.enabled and source.sourceType = "Xtream"
-            loaded = false
-            if m.data.DoesExist(source.id) then loaded = m.data[source.id].kinds.DoesExist(kind)
-            if not loaded then LoadSourceKind(source, kind, false)
+            if not m.loadedKinds.DoesExist(source.id + "|" + kind) then LoadSourceKind(source, kind, false)
         end if
     end for
 end sub
@@ -1229,30 +993,36 @@ sub LoadSourceKind(source as Object, kind as String, force as Boolean)
     SetStatus("Cargando " + source.name + "...")
 end sub
 
+' LoaderTask ya descargó y guardó la copia: el catálogo (otro hilo) la lee. A la pantalla
+' no llega la lista, solo cuántos elementos hay.
 sub HandleSourceResult(result as Object)
     m.loading.Delete(result.sourceId + "|" + result.kind)
     source = FindSource(result.sourceId)
-    InvalidateViews(result.kind)
-    m.changedKinds[result.kind] = true
     if source = invalid or not source.enabled
         ScheduleRebuild()
         return
     end if
-
-    if result.items = invalid or result.items.Count() = 0
+    if not result.ok
         if result.error <> "" then SetStatus(result.error)
-    else
-        if not m.data.DoesExist(source.id) then m.data[source.id] = { kinds: {}, epgUrl: "" }
-        ApplyFavorites(result.items)
-        m.data[source.id].kinds[result.kind] = result.items
-        if Len(TextOf(result.epgUrl)) > 0 then m.data[source.id].epgUrl = result.epgUrl
-        if result.warning <> ""
-            SetStatus(result.warning)
-        else
-            SetStatus(SourceLoadedMessage(source, result))
-        end if
+        ScheduleRebuild()
+        return
     end if
+    if result.warning <> ""
+        SetStatus(result.warning)
+    else
+        SetStatus(SourceLoadedMessage(source, result))
+    end if
+    m.pendingLoads = m.pendingLoads + 1
+    SendCatalog({ cmd: "load", sourceId: source.id, kind: result.kind })
+end sub
 
+sub HandleCatalogLoaded(data as Object)
+    m.pendingLoads = m.pendingLoads - 1
+    if m.pendingLoads < 0 then m.pendingLoads = 0
+    key = data.sourceId + "|" + data.kind
+    m.loadedKinds[key] = true
+    m.kindCounts[key] = data.total
+    if Len(TextOf(data.epgUrl)) > 0 then m.epgInfo[data.sourceId] = { url: data.epgUrl, ids: data.epgIds }
     ScheduleRebuild()
     if not IsLoadingAnything()
         MaybeLoadXmltv()
@@ -1261,10 +1031,7 @@ sub HandleSourceResult(result as Object)
 end sub
 
 function SourceLoadedMessage(source as Object, result as Object) as String
-    counts = { Live: 0, Movie: 0, Series: 0 }
-    for each item in result.items
-        if counts.DoesExist(item.kind) then counts[item.kind] = counts[item.kind] + 1
-    end for
+    counts = result.counts
     parts = []
     if counts.Live > 0 then parts.Push(FormatCount(counts.Live) + " canales")
     if counts.Movie > 0 then parts.Push(FormatCount(counts.Movie) + " películas")
@@ -1301,15 +1068,7 @@ sub onRebuildTimer()
     end if
     m.viewDirty = false
     if m.section = "" then return
-    changed = m.changedKinds
-    m.changedKinds = {}
-    relevant = (changed.Count() = 0)
-    for each kind in changed
-        if SectionUsesKind(m.section, kind) then relevant = true
-    end for
-    if not relevant then return
-    m.view = CachedView(m.section)
-    ApplyView(true)
+    RefreshView(true)
 end sub
 
 ' ======================================================================
@@ -1339,17 +1098,32 @@ sub ToggleSource(index as Integer)
     source = m.sources[index]
     source.enabled = not source.enabled
     SS_SaveSources(m.sources)
+    SendSourcesToCatalog()
     if source.enabled
         if source.sourceType = "Xtream" then LoadSourceKind(source, "Live", false) else LoadSourceKind(source, "M3U", false)
         SetStatus("«" + source.name + "» activada.")
     else
-        m.data.Delete(source.id)
-        InvalidateViews("")
-        m.changedKinds[""] = true
+        ForgetSource(source.id)
         SetStatus("«" + source.name + "» desactivada.")
     end if
     m.view = BuildSourcesView()
     ApplyView(true)
+end sub
+
+' Olvida lo cargado de una fuente (desactivada o eliminada).
+sub ForgetSource(id as String)
+    SendCatalog({ cmd: "drop", sourceId: id })
+    for each table in [m.loadedKinds, m.kindCounts]
+        keys = []
+        for each key in table
+            if left(key, Len(id) + 1) = id + "|" then keys.Push(key)
+        end for
+        for each key in keys
+            table.Delete(key)
+        end for
+    end for
+    m.epgInfo.Delete(id)
+    ScheduleRebuild()
 end sub
 
 sub RequestDeleteSource(index as Integer)
@@ -1364,9 +1138,8 @@ sub RequestDeleteSource(index as Integer)
         end for
         m.sources = kept
         SS_SaveSources(m.sources)
-        m.data.Delete(source.id)
-        InvalidateViews("")
-        m.changedKinds[""] = true
+        SendSourcesToCatalog()
+        ForgetSource(source.id)
         CS_DeleteSource(source.id)
         SetStatus("«" + source.name + "» eliminada.")
         m.view = BuildSourcesView()
@@ -1536,6 +1309,7 @@ end sub
 sub AddSource(source as Object, kind as String)
     m.sources.Push(source)
     SS_SaveSources(m.sources)
+    SendSourcesToCatalog()
     LoadSourceKind(source, kind, true)
     SetStatus("«" + source.name + "» añadida. Cargando...")
     if m.section = "sources"
