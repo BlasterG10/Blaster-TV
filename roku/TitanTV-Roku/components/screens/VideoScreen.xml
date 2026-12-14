@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Reproductor a pantalla completa con barra flotante y guía de canales.
+     La barra y la guía se muestran y se ocultan juntas. Películas y capítulos siguen donde se dejaron. -->
+<component name="VideoScreen" extends="Group">
+  <interface>
+    <!-- Entrada: { items: [...], index, epgText: { url: "texto" } } -->
+    <field id="playRequest" type="assocarray" onChange="onPlayRequest"/>
+    <!-- Entrada: { url: "texto de guía" } que llega de MainScene cuando hay EPG nuevo -->
+    <field id="epgUpdate" type="assocarray" onChange="onEpgUpdate"/>
+    <!-- Entrada: { url, isFavorite } tras alternar favorito -->
+    <field id="favoriteState" type="assocarray" onChange="onFavoriteState"/>
+    <!-- Salidas -->
+    <field id="nowPlaying" type="assocarray" alwaysNotify="true"/>
+    <field id="favoriteToggle" type="assocarray" alwaysNotify="true"/>
+    <field id="closed" type="integer" alwaysNotify="true"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/screens/VideoScreen.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/MediaKindClassifier.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/SourceStore.brs"/>
+  <children>
+    <Rectangle id="blackout" width="1280" height="720" color="0x000000FF"/>
+    <Video id="video" width="1280" height="720" enableUI="false"/>
+
+    <Label id="errorLabel" width="720" height="330" translation="[510,60]" horizAlign="center" vertAlign="center"
+           wrap="true" font="font:SmallSystemFont" color="0xE3E3E3FF" visible="false"/>
+
+    <!-- Barra flotante -->
+    <Group id="infoBar" visible="false">
+      <Rectangle width="1200" height="150" translation="[40,546]" color="0x111214EB"/>
+      <Rectangle width="1200" height="2" translation="[40,546]" color="0xA8C7FA80"/>
+      <Rectangle width="96" height="96" translation="[64,572]" color="0x1C1D20FF"/>
+      <Poster id="barLogo" width="96" height="96" translation="[64,572]" loadWidth="192" loadHeight="192" loadDisplayMode="scaleToFit"/>
+      <Label id="barName" width="820" translation="[184,566]" font="font:MediumBoldSystemFont" color="0xE3E3E3FF"/>
+      <Label id="barFav" width="120" translation="[1096,566]" horizAlign="right" font="font:MediumBoldSystemFont" color="0xA8C7FAFF"/>
+      <Label id="barMeta" width="1030" translation="[184,604]" font="font:SmallSystemFont" color="0xC4C7C5FF"/>
+      <Label id="barEpg" width="1030" translation="[184,634]" font="font:SmallSystemFont" color="0xC2E7FFFF"/>
+      <Label id="barHint" width="1030" translation="[184,664]" font="font:SmallestSystemFont" color="0x8E918FFF"/>
+    </Group>
+
+    <!-- Guía de canales -->
+    <Group id="guidePanel" visible="false">
+      <Rectangle width="450" height="500" translation="[40,30]" color="0x0A0A0AEB"/>
+      <Rectangle width="450" height="2" translation="[40,30]" color="0xA8C7FA60"/>
+      <Label id="guideTitle" width="410" translation="[60,42]" font="font:SmallBoldSystemFont" color="0xE3E3E3FF" text="GUÍA"/>
+      <MarkupList id="guideList" translation="[60,80]" itemComponentName="GuideListItem"
+                  itemSize="[410,64]" itemSpacing="[0,4]" numRows="6" drawFocusFeedback="false"
+                  vertFocusAnimationStyle="floatingFocus"/>
+    </Group>
+
+    <Timer id="hideTimer" duration="6" repeat="false"/>
+    <Timer id="stallTimer" duration="10" repeat="false"/>
+  </children>
+</component>

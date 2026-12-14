@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Catálogo en un hilo propio (ver CatalogTask.brs). -->
+<component name="CatalogTask" extends="Task">
+  <interface>
+    <field id="request" type="assocarray" alwaysNotify="true"/>
+    <field id="response" type="assocarray" alwaysNotify="true"/>
+    <field id="ready" type="boolean"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/tasks/CatalogTask.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/Common.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/SourceStore.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/CacheStore.brs"/>
+  <script type="text/brightscript" uri="pkg:/source/XtreamClient.brs"/>
+</component>
